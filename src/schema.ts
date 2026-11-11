@@ -61,15 +61,32 @@ export const Context = z.strictObject({
     .strictObject({
       orderDate: IsoDate,
       deliveredDate: IsoDate.nullable(),
-      /** Merchandise subtotal in USD: the sum of item prices, before shipping. */
+      /** Merchandise subtotal in USD: the sum of item prices, before shipping. Checked below. */
       total: z.number().nonnegative(),
       items: z
-        .array(z.strictObject({ name: z.string().min(1), price: z.number().nonnegative(), clearance: z.boolean() }))
+        .array(
+          z.strictObject({
+            name: z.string().min(1),
+            /** Price paid. */
+            price: z.number().nonnegative(),
+            /** Price today; equals price when nothing has changed. */
+            currentPrice: z.number().nonnegative(),
+            clearance: z.boolean(),
+          }),
+        )
         .min(1),
       shipping: z.enum(["standard", "expedited"]),
       shipTo: z.enum(["street", "po_box"]),
       lastTrackingUpdate: IsoDate.nullable(),
       trackingStatus: z.enum(["label_created", "in_transit", "delivered", "exception"]),
+    })
+    .superRefine((order, ctx) => {
+      // Compare in whole cents: 10.1 + 20.2 is 30.299999999999997 in floating point.
+      const cents = (usd: number) => Math.round(usd * 100);
+      const sum = order.items.reduce((acc, i) => acc + cents(i.price), 0);
+      if (sum !== cents(order.total)) {
+        ctx.addIssue({ code: "custom", path: ["total"], message: "total must equal the sum of item prices" });
+      }
     })
     .nullable(),
   confirmed: z.enum(["none", "order_number_only", "email_only", "both"]),
