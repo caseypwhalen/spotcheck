@@ -110,6 +110,8 @@ describe("Item", () => {
     expect(Item.safeParse(withOrder([line(19.999)], 19.999)).success).toBe(false); // price
     expect(Item.safeParse(withOrder([line(20, 19.999)], 20)).success).toBe(false); // currentPrice
     expect(Item.safeParse(withOrder([line(20), line(0.001)], 20.001)).success).toBe(false); // total too
+    // A sub-cent total alone: the sum check rounds it to 2000 cents and would pass it.
+    expect(Item.safeParse(withOrder([line(20)], 20.001)).success).toBe(false);
   });
 
   it("the total uses price, not currentPrice", () => {
