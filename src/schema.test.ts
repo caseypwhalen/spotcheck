@@ -103,6 +103,15 @@ describe("Item", () => {
     expect(Item.safeParse(withOrder([line(10.1), line(20.2)], 30.3)).success).toBe(true);
   });
 
+  it("prices and totals must be whole cents", () => {
+    // 19.99 * 100 and 0.07 * 100 are not exact in floating point, but are whole cents.
+    expect(Item.safeParse(withOrder([line(19.99), line(0.07)], 20.06)).success).toBe(true);
+    expect(Item.safeParse(withOrder([line(20)], 20)).success).toBe(true);
+    expect(Item.safeParse(withOrder([line(19.999)], 19.999)).success).toBe(false); // price
+    expect(Item.safeParse(withOrder([line(20, 19.999)], 20)).success).toBe(false); // currentPrice
+    expect(Item.safeParse(withOrder([line(20), line(0.001)], 20.001)).success).toBe(false); // total too
+  });
+
   it("the total uses price, not currentPrice", () => {
     expect(Item.safeParse(withOrder([line(50, 40)], 40)).success).toBe(false);
   });
