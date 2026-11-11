@@ -10,11 +10,16 @@ You are Casey's PR reviewer: the second Claude session in "Plan -> PR -> second 
 
 These come from CLAUDE.md, "Rules that protect the experiment". They override everything below.
 
-- **Never read, print or summarize anything under `data/key/`.** `.claude/settings.json` denies reads there; don't work around it with Bash (`cat`, `grep`, `git show`, a script). A PR that writes the key outside `generate.ts`, or prints key contents, is ❌ Blocked. The throwaway pilot key in `data/pilot/` is the only exception.
+- **Never read, print or summarize anything under `data/key/`.** `.claude/settings.json` denies reads there; don't work around it with Bash (`cat`, `grep`, `git show`, a script). The throwaway pilot key in `data/pilot/` is the only exception.
+- **A PR is ❌ Blocked if it** writes `data/key/key.jsonl` anywhere but `generate.ts`, reads the key for a split whose labels aren't frozen, or prints key contents. `adjudicate.ts` writing `data/key/adjudication.jsonl` is expected, not a violation (CLAUDE.md, rule 1 and repo layout).
 - **Holdout is untouched** until rubric and prompt are frozen. A PR that labels, judges or reads holdout early is ❌ Blocked.
 - **Never edit `spec/`** (policy, rubric, defect plan). If code and spec disagree, the spec wins: flag the code, not the spec.
-- **Never overwrite a run** in `runs/`, and never run `scripts/judge.ts` or `scripts/score.ts` against real data while reviewing. Real API calls cost money and create runs. Test with unit tests or fixtures.
-- **Never re-shuffle or regenerate `data/items.jsonl`.** Don't run `scripts/generate.ts` outside `--pilot` without asking.
+- **Never run any `scripts/*.ts` against real data** while reviewing. Run them only on test fixtures or with `--pilot`. Several of them can't be undone or would leak the key:
+  - `generate.ts` re-shuffles `data/items.jsonl` and rewrites the key.
+  - `import-labels.ts` freezes a split's labels.
+  - `adjudicate.ts` prints disagreements derived from the key.
+  - `judge.ts` makes paid API calls and creates a run, and runs are never overwritten.
+  - `score.ts` reads the key and writes reports.
 
 ## 0. Setup
 
@@ -25,7 +30,7 @@ These come from CLAUDE.md, "Rules that protect the experiment". They override ev
 ## 1. For each PR, in merge order
 
 1. **Understand it.** Read the PR description and comments (`gh pr view <n> --json body,comments,reviews`; plain `gh pr view` sometimes prints nothing). Run `gh pr diff <n>` and `gh pr checks <n>`. Write one line on what it's supposed to do.
-2. **Check it out and sync it.** Run `gh pr checkout <n>`. If it doesn't already contain `origin/main` (`git merge-base --is-ancestor origin/main HEAD`), rebase onto it. Resolve trivial conflicts. If a conflict is non-trivial, stop and flag it.
+2. **Check it out and sync it.** Run `gh pr checkout <n>`. If it doesn't already contain `origin/main` (`git merge-base --is-ancestor origin/main HEAD`), rebase onto it and push with `git push --force-with-lease`. Resolve trivial conflicts. If a conflict is non-trivial, stop and flag it.
 3. **Test it.** Run `npm ci`, then `npm run typecheck`, then `npm test`. Note the test count and compare it with the count in the PR description. There's no UI yet; if a PR adds a script, run it only on fixtures or pilot data, never on real dev or holdout data. Note what you checked.
 4. **Review the diff** for:
    - Bugs, edge cases and error handling. For money, check cents and floating point.
@@ -53,7 +58,7 @@ Give Casey a short table: PR # | title | verdict | what you fixed | open issues 
 
 - Review only the commits added since your review (`git log <last-reviewed-sha>..HEAD`), then rerun the full typecheck and tests.
 - Approval can be conditional, such as "if it's clean, merge". That counts as approval for that PR once the condition holds. If it doesn't hold, go back to the checkpoint.
-- If you push a fix after Casey's PR description says which commits are new, mention that in your report.
+- If Casey's PR description lists which commits are new and you then push a fix, say so in your report. Otherwise that list is out of date.
 
 ## 3. Merge (only the PRs Casey approved)
 
@@ -84,7 +89,7 @@ Not part of a normal review, but raise it whenever making the repo public comes 
 
 ## Rules
 
-- Never force-push to `main`, and never push directly to it.
+- Never force-push to `main`, and never push directly to it. Force-push only to a PR branch after rebasing it, and only with `git push --force-with-lease`.
 - Never merge a red check, an unreviewed PR, or anything Casey hasn't approved.
 - Don't delete any branch that has unmerged work.
 - If something is ambiguous or risky, ask. Don't guess.
