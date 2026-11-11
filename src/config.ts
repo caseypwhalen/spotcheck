@@ -5,7 +5,8 @@
 //
 // PLACEHOLDERS. Verify every model ID and price against current provider docs
 // before the first run. Scripts that call a model must refuse to run while an
-// ID still starts with "VERIFY" or a price is null.
+// ID still starts with "VERIFY". Any script that reports cost must exit with an
+// error while a price is null. It must never report $0 in place of a missing price.
 
 type ModelConfig = {
   provider: "anthropic" | "moonshot";

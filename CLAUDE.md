@@ -47,7 +47,7 @@ If code and spec disagree, the spec wins. Don't edit spec files without asking. 
 
 ## Stack
 
-- TypeScript run with `tsx`, Node 20+. No framework.
+- TypeScript run with `tsx`, Node 22.12+ (Vitest 5's minimum). No framework.
 - Anthropic SDK (`@anthropic-ai/sdk`), key from `ANTHROPIC_API_KEY` in `.env` (never committed).
 - Vitest for tests. Zod for validating every model response.
 - Data files are JSONL, one record per line.
