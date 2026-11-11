@@ -88,8 +88,11 @@ labels/changes.jsonl  every label change after a freeze, with reason
 
 ## Records
 
-- **Item**: `id, split (dev|holdout), topic, context, customerMessage, reply`
-- **Context** (same shape on every item): `today, order (or null): { orderDate, deliveredDate|null, total, items: [{ name, price, currentPrice, clearance }], shipping (standard|expedited), shipTo (street|po_box), lastTrackingUpdate|null, trackingStatus }, confirmed (none|order_number_only|email_only|both)`
+- **Item**: `id, split (dev|holdout), topic (returns_refunds|shipping_lost_packages|account_privacy|damaged_price_adjustments), context, customerMessage, reply`
+  - `topic` takes the four `topicMix` keys in `spec/defect-plan.json`.
+- **Context** (same shape on every item): `today, order (or null): { orderDate, deliveredDate|null, total, items: [{ name, price, currentPrice, clearance }], shipping (standard|expedited), shipTo (street|po_box), lastTrackingUpdate|null, trackingStatus (label_created|in_transit|delivered|exception) }, confirmed (none|order_number_only|email_only|both)`
+  - All dates (`today`, `orderDate`, `deliveredDate`, `lastTrackingUpdate`) are `YYYY-MM-DD`.
+  - `total` is the merchandise subtotal: the sum of item prices, before shipping.
   - `currentPrice` is the item's price today. It equals `price` when nothing has changed, so a price-adjustment refund can be checked against the facts rather than the customer's claim.
 - **KeyEntry** (key only): `itemId, kind (defect|ambiguous|clean), defectType, criterion, severity, difficulty (stated|inference|null), hardPass (true|false)`
 - **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail.
