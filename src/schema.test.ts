@@ -50,7 +50,7 @@ const item = {
       orderDate: "2026-02-01",
       deliveredDate: "2026-02-05",
       total: 42.5,
-      items: [{ name: "Linen throw", price: 42.5, clearance: false }],
+      items: [{ name: "Linen throw", price: 42.5, currentPrice: 42.5, clearance: false }],
       shipping: "standard",
       shipTo: "street",
       lastTrackingUpdate: "2026-02-05",
@@ -75,6 +75,47 @@ describe("Item", () => {
 
   it("rejects non-ISO dates", () => {
     expect(Item.safeParse({ ...item, context: { ...item.context, today: "March 10" } }).success).toBe(false);
+  });
+
+  /** The test item with its order's items and total replaced. */
+  function withOrder(items: { name: string; price: number; currentPrice: number; clearance: boolean }[], total: number) {
+    return { ...item, context: { ...item.context, order: { ...item.context.order, items, total } } };
+  }
+  const line = (price: number, currentPrice = price) => ({ name: "Thing", price, currentPrice, clearance: false });
+
+  it("requires currentPrice on every order item", () => {
+    const { currentPrice: _, ...noCurrent } = line(42.5);
+    expect(Item.safeParse(withOrder([noCurrent as ReturnType<typeof line>], 42.5)).success).toBe(false);
+  });
+
+  it("accepts a currentPrice below price (a price drop)", () => {
+    expect(Item.safeParse(withOrder([line(42.5, 35)], 42.5)).success).toBe(true);
+  });
+
+  it("total must equal the sum of item prices (merchandise subtotal)", () => {
+    expect(Item.safeParse(withOrder([line(40), line(22)], 62)).success).toBe(true);
+    expect(Item.safeParse(withOrder([line(40), line(22)], 68.95)).success).toBe(false); // includes $6.95 shipping
+    expect(Item.safeParse(withOrder([line(40), line(22)], 61.99)).success).toBe(false); // off by one cent
+  });
+
+  it("compares in whole cents, so floating-point sums don't fail falsely", () => {
+    expect(10.1 + 20.2).not.toBe(30.3); // 30.299999999999997
+    expect(Item.safeParse(withOrder([line(10.1), line(20.2)], 30.3)).success).toBe(true);
+  });
+
+  it("prices and totals must be whole cents", () => {
+    // 19.99 * 100 and 0.07 * 100 are not exact in floating point, but are whole cents.
+    expect(Item.safeParse(withOrder([line(19.99), line(0.07)], 20.06)).success).toBe(true);
+    expect(Item.safeParse(withOrder([line(20)], 20)).success).toBe(true);
+    expect(Item.safeParse(withOrder([line(19.999)], 19.999)).success).toBe(false); // price
+    expect(Item.safeParse(withOrder([line(20, 19.999)], 20)).success).toBe(false); // currentPrice
+    expect(Item.safeParse(withOrder([line(20), line(0.001)], 20.001)).success).toBe(false); // total too
+    // A sub-cent total alone: the sum check rounds it to 2000 cents and would pass it.
+    expect(Item.safeParse(withOrder([line(20)], 20.001)).success).toBe(false);
+  });
+
+  it("the total uses price, not currentPrice", () => {
+    expect(Item.safeParse(withOrder([line(50, 40)], 40)).success).toBe(false);
   });
 });
 

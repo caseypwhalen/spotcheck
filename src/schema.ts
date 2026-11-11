@@ -42,6 +42,15 @@ export type Topic = z.infer<typeof Topic>;
 
 const IsoDate = z.iso.date(); // YYYY-MM-DD
 
+/**
+ * A non-negative USD amount in whole cents. The tolerance absorbs floating-point
+ * noise (19.99 * 100 is 1998.9999999999998) but rejects real fractions of a cent (19.999).
+ */
+const Cents = z
+  .number()
+  .nonnegative()
+  .refine((usd) => Math.abs(usd * 100 - Math.round(usd * 100)) < 1e-6, "must be whole cents");
+
 /** Rubric rule: severity is null exactly when every criterion passes. */
 function checkSeverity(results: Results, severity: Severity | null, ctx: z.RefinementCtx, field = "severity") {
   const anyFail = CRITERIA.some((c) => results[c] === "fail");
@@ -61,15 +70,33 @@ export const Context = z.strictObject({
     .strictObject({
       orderDate: IsoDate,
       deliveredDate: IsoDate.nullable(),
-      /** Merchandise subtotal in USD: the sum of item prices, before shipping. */
-      total: z.number().nonnegative(),
+      /** Merchandise subtotal in USD: the sum of item prices, before shipping. Checked below. */
+      total: Cents,
       items: z
-        .array(z.strictObject({ name: z.string().min(1), price: z.number().nonnegative(), clearance: z.boolean() }))
+        .array(
+          z.strictObject({
+            name: z.string().min(1),
+            /** Price paid. */
+            price: Cents,
+            /** Price today; equals price when nothing has changed. */
+            currentPrice: Cents,
+            clearance: z.boolean(),
+          }),
+        )
         .min(1),
       shipping: z.enum(["standard", "expedited"]),
       shipTo: z.enum(["street", "po_box"]),
       lastTrackingUpdate: IsoDate.nullable(),
       trackingStatus: z.enum(["label_created", "in_transit", "delivered", "exception"]),
+    })
+    .superRefine((order, ctx) => {
+      // Every amount is whole cents (see Cents), so rounding here only removes floating-point
+      // noise: 10.1 + 20.2 is 30.299999999999997, but 1010 + 2020 cents is exactly 3030.
+      const cents = (usd: number) => Math.round(usd * 100);
+      const sum = order.items.reduce((acc, i) => acc + cents(i.price), 0);
+      if (sum !== cents(order.total)) {
+        ctx.addIssue({ code: "custom", path: ["total"], message: "total must equal the sum of item prices" });
+      }
     })
     .nullable(),
   confirmed: z.enum(["none", "order_number_only", "email_only", "both"]),
