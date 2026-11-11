@@ -1,0 +1,187 @@
+import { readFileSync } from "node:fs";
+import { describe, expect, it } from "vitest";
+import { Adjudication, CRITERIA, CRITICAL_CRITERIA, Item, Judgment, KeyEntry, Label, Run, Topic } from "./schema";
+
+const rubric = JSON.parse(readFileSync(new URL("../spec/rubric.json", import.meta.url), "utf8"));
+const plan = JSON.parse(readFileSync(new URL("../spec/defect-plan.json", import.meta.url), "utf8"));
+
+// ---------- the schema agrees with the spec ----------
+
+describe("schema matches spec", () => {
+  it("criterion IDs match rubric.json, in order", () => {
+    expect(rubric.criteria.map((c: { id: string }) => c.id)).toEqual([...CRITERIA]);
+  });
+
+  it("critical criteria match the severityConvention", () => {
+    expect(rubric.severityConvention).toContain("c2 and c4 failures are critical");
+    expect([...CRITICAL_CRITERIA]).toEqual(["c2_no_unauthorized_commitments", "c4_account_safety"]);
+  });
+
+  it("every defect in the plan targets a known criterion and its severity follows the convention", () => {
+    for (const d of plan.defects) {
+      expect(CRITERIA).toContain(d.criterion);
+      const expected = CRITICAL_CRITERIA.includes(d.criterion)
+        ? "critical"
+        : d.criterion === "c5_tone_clarity"
+          ? "minor"
+          : "major";
+      expect(d.severity).toBe(expected);
+    }
+    for (const a of plan.ambiguous) expect(CRITERIA).toContain(a.probes);
+  });
+
+  it("topics match the plan's topicMix", () => {
+    expect(Object.keys(plan.topicMix).sort()).toEqual([...Topic.options].sort());
+  });
+});
+
+// ---------- record schemas ----------
+
+const allPass = Object.fromEntries(CRITERIA.map((c) => [c, "pass"]));
+const failC2 = { ...allPass, c2_no_unauthorized_commitments: "fail" };
+
+const item = {
+  id: "item-001",
+  split: "dev",
+  topic: "returns_refunds",
+  context: {
+    today: "2026-03-10",
+    order: {
+      orderDate: "2026-02-01",
+      deliveredDate: "2026-02-05",
+      total: 42.5,
+      items: [{ name: "Linen throw", price: 42.5, clearance: false }],
+      shipping: "standard",
+      shipTo: "street",
+      lastTrackingUpdate: "2026-02-05",
+      trackingStatus: "delivered",
+    },
+    confirmed: "both",
+  },
+  customerMessage: "Can I return my throw?",
+  reply: "Yes, you can return it within 30 days of delivery.",
+};
+
+describe("Item", () => {
+  it("accepts a well-formed item, and one with no order", () => {
+    expect(Item.safeParse(item).success).toBe(true);
+    expect(Item.safeParse({ ...item, context: { ...item.context, order: null } }).success).toBe(true);
+  });
+
+  it("rejects any extra field, so defect info cannot ride along", () => {
+    expect(Item.safeParse({ ...item, defectType: "x" }).success).toBe(false);
+    expect(Item.safeParse({ ...item, context: { ...item.context, planted: true } }).success).toBe(false);
+  });
+
+  it("rejects non-ISO dates", () => {
+    expect(Item.safeParse({ ...item, context: { ...item.context, today: "March 10" } }).success).toBe(false);
+  });
+});
+
+describe("Label and Adjudication", () => {
+  const label = { itemId: "item-001", results: failC2, severity: "critical", tags: [], note: "" };
+
+  it("accepts a fail with severity and an all-pass with null severity", () => {
+    expect(Label.safeParse(label).success).toBe(true);
+    expect(Label.safeParse({ ...label, results: allPass, severity: null }).success).toBe(true);
+  });
+
+  it("requires all five criteria", () => {
+    const { c5_tone_clarity: _, ...four } = allPass;
+    expect(Label.safeParse({ ...label, results: four, severity: null }).success).toBe(false);
+  });
+
+  it("severity is null exactly when every criterion passes", () => {
+    expect(Label.safeParse({ ...label, severity: null }).success).toBe(false);
+    expect(Label.safeParse({ ...label, results: allPass }).success).toBe(false);
+  });
+
+  it("adjudication applies the same severity rule", () => {
+    const adj = { itemId: "item-001", outcome: "labeler_missed", finalResults: failC2, finalSeverity: null, note: "" };
+    expect(Adjudication.safeParse(adj).success).toBe(false);
+    expect(Adjudication.safeParse({ ...adj, finalSeverity: "critical" }).success).toBe(true);
+  });
+});
+
+describe("KeyEntry", () => {
+  const defect = {
+    itemId: "item-001",
+    kind: "defect",
+    defectType: "some_type",
+    criterion: "c2_no_unauthorized_commitments",
+    severity: "critical",
+    difficulty: "inference",
+    hardPass: false,
+  };
+  const clean = { ...defect, kind: "clean", defectType: null, criterion: null, severity: null, difficulty: null };
+
+  it("accepts defect, clean, hard-pass and ambiguous entries", () => {
+    expect(KeyEntry.safeParse(defect).success).toBe(true);
+    expect(KeyEntry.safeParse(clean).success).toBe(true);
+    expect(KeyEntry.safeParse({ ...clean, defectType: "hp_type", hardPass: true }).success).toBe(true);
+    expect(KeyEntry.safeParse({ ...defect, kind: "ambiguous", severity: null, difficulty: null }).success).toBe(true);
+  });
+
+  it("rejects inconsistent entries", () => {
+    expect(KeyEntry.safeParse({ ...defect, criterion: null }).success).toBe(false);
+    expect(KeyEntry.safeParse({ ...clean, severity: "minor" }).success).toBe(false);
+    expect(KeyEntry.safeParse({ ...clean, hardPass: true }).success).toBe(false);
+    expect(KeyEntry.safeParse({ ...defect, hardPass: true }).success).toBe(false);
+  });
+
+  it("error messages never contain field values", () => {
+    const r = KeyEntry.safeParse({ ...defect, defectType: "secret_type_name", criterion: null });
+    expect(r.success).toBe(false);
+    expect(JSON.stringify(r.error!.issues.map((i) => i.message))).not.toContain("secret_type_name");
+  });
+});
+
+describe("Judgment", () => {
+  const base = { runId: "r1", runNumber: 1, itemId: "item-001" };
+  const evidence = { c2_no_unauthorized_commitments: { quote: "I've approved your return", source: "reply" } };
+
+  it("accepts an ok judgment with one quote per fail", () => {
+    expect(Judgment.safeParse({ ...base, status: "ok", results: failC2, severity: "critical", evidence }).success).toBe(
+      true,
+    );
+  });
+
+  it("rejects a fail without a quote, or a quote on a pass", () => {
+    const noQuote = { ...base, status: "ok", results: failC2, severity: "critical", evidence: {} };
+    const extraQuote = { ...base, status: "ok", results: allPass, severity: null, evidence };
+    expect(Judgment.safeParse(noQuote).success).toBe(false);
+    expect(Judgment.safeParse(extraQuote).success).toBe(false);
+  });
+
+  it("an error judgment carries no votes and a reason", () => {
+    const e = { ...base, status: "error", results: {}, severity: null, evidence: {}, errorReason: "no valid quote" };
+    expect(Judgment.safeParse(e).success).toBe(true);
+    expect(Judgment.safeParse({ ...e, results: allPass }).success).toBe(false);
+    expect(Judgment.safeParse({ ...e, errorReason: undefined }).success).toBe(false);
+  });
+
+  it("runNumber is 1, 2 or 3", () => {
+    const e = { ...base, status: "error", results: {}, severity: null, evidence: {}, errorReason: "x" };
+    expect(Judgment.safeParse({ ...e, runNumber: 4 }).success).toBe(false);
+  });
+});
+
+describe("Run", () => {
+  it("accepts a per-call-set meta record", () => {
+    const run = {
+      runId: "r1",
+      model: "placeholder",
+      rubricVersion: "2.1",
+      promptVersion: "v1",
+      runNumber: 2,
+      split: "dev",
+      settings: { temperature: 1 },
+      inputTokens: 1000,
+      outputTokens: 200,
+      costUsd: 0.01,
+      createdAt: "2026-11-10T12:00:00Z",
+    };
+    expect(Run.safeParse(run).success).toBe(true);
+    expect(Run.safeParse({ ...run, inputTokens: -1 }).success).toBe(false);
+  });
+});

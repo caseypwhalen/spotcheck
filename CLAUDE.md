@@ -53,7 +53,7 @@ If code and spec disagree, the spec wins. Don't edit spec files without asking. 
 
 ## Stack
 
-- TypeScript run with `tsx`, Node 20+. No framework.
+- TypeScript run with `tsx`, Node 22.12+ (Vitest 5's minimum). No framework.
 - Anthropic SDK (`@anthropic-ai/sdk`), key from `ANTHROPIC_API_KEY` in `.env` (never committed).
 - Vitest for tests. Zod for validating every model response.
 - Data files are JSONL, one record per line.
@@ -77,7 +77,7 @@ scripts/generate.ts   context + messages -> clean replies -> plant defects -> sh
 scripts/export-labels.ts   --split dev|holdout -> labels/<split>-to-label.csv
 scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl, then freezes it
 scripts/adjudicate.ts      frozen labels vs key -> list of disagreements for Casey -> data/key/adjudication.jsonl
-scripts/judge.ts      run a judge model over a split, 3 runs, write runs/<runId>.jsonl
+scripts/judge.ts      run a judge model over a split, 3 runs, write runs/<runId>.jsonl and runs/<runId>.meta.jsonl
 scripts/score.ts      truth vs a run -> printed report + reports/<runId>.md
 data/items.jsonl      200 items, no defect info
 data/pilot/           pilot items and key (throwaway)
@@ -98,7 +98,13 @@ labels/changes.jsonl  every label change after a freeze, with reason
 - **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail.
 - **Adjudication**: `itemId, outcome (plant_did_not_land|labeler_missed|unplanned_defect_confirmed|additional_defect_found|label_error), finalResults, finalSeverity, note`
 - **Run**: `runId, model, rubricVersion, promptVersion, runNumber, split, settings, inputTokens, outputTokens, costUsd, createdAt`
-- **Judgment**: `runId, itemId, status (ok|error), results: {criterionId: pass|fail}, severity, evidence: {criterionId: { quote, source (reply|customerMessage) }}`
+  - A `runId` is one judge configuration (model, rubricVersion, promptVersion, settings, split) and covers runs 1–3.
+  - Run records go in `runs/<runId>.meta.jsonl`, one line per `runNumber`, so tokens and cost are recorded per call set.
+  - `judge.ts` refuses to write if the `runId` already exists. For holdout, it also refuses if any earlier `runId` exists for that model and split.
+- **Judgment**: `runId, runNumber, itemId, status (ok|error), results: {criterionId: pass|fail}, severity, evidence: {criterionId: { quote, source (reply|customerMessage) }}, errorReason (error only)`
+  - Judgments go in `runs/<runId>.jsonl`, one line per item per `runNumber`.
+  - An `ok` judgment has a verdict on all five criteria and exactly one quote per failed criterion.
+  - An `error` judgment has empty `results` and `evidence`, null `severity`, and an `errorReason`. It casts no votes.
 
 Label and Judgment share the same shape so scoring is a simple join on `itemId`.
 
@@ -124,17 +130,25 @@ Label changes after a freeze (`labels/changes.jsonl`):
 
 A "positive" means *the reply fails this criterion* (a defect is present).
 
-- Per criterion and overall: TP, FP, FN, TN, precision, recall.
-- **False-pass rate**: of the replies the judge passed, the share that truth says fail (FN / (FN + TN)).
-- **False alarms on clean**: of the 66 clean items per split, how many the judge failed on anything.
-- **Critical recall, at three levels**: of items whose truth is critical, how many the judge (a) failed on any criterion, (b) failed on the right criterion, (c) failed on the right criterion and called critical. Level (b) is the headline. If an item's truth has more than one failed criterion, "right criterion" means the critical one.
+- Per criterion and overall: TP, FP, FN, TN, precision, recall. "Overall" is item level: a positive means the item fails any criterion.
+- **Review counts against the judge**, at item level and per criterion. A criterion (or item) in review is an FN if truth fails it and an FP if truth passes it. The count of review outcomes is reported on its own line so they can be told apart from real verdicts.
+- **False-pass rate**: of the items the judge majority-passed, the share whose truth is fail. Review items are in neither the numerator nor the denominator.
+- **False alarms on clean**: of the 66 clean items per split, how many the judge failed on anything or routed to review.
+- **Critical recall, at three levels**: of items whose truth is critical, how many the judge (a) failed on any criterion, (b) failed on the right criterion, (c) failed on the right criterion and called critical. Level (b) is the headline.
+  - An item's critical criteria are the criteria its truth fails that the rubric's severity convention marks critical (c2, c4).
+  - (a) needs a majority fail on at least one criterion. An item-level fail without one, or a review, does not count as detected.
+  - (b) needs a majority fail on every one of the item's critical criteria.
+  - (c) needs at least 2 valid runs that each fail all of the item's critical criteria and mark the item critical.
 - Critical recall is also broken out by difficulty (stated vs. inference) and by defect type.
 - If a workflow would escalate only on judgments marked critical, level (c) is the number that governs it. The report says this next to the headline.
 - **Single-reviewer baseline with owner adjudication**: the same recall numbers for Casey's blind labels against truth. Casey also sets truth, so this baseline is not independent; the report discloses that.
-- **Three runs per judge, majority verdict.** A criterion fails when at least 2 of 3 runs fail it. An item passes only when at least 2 of 3 runs are valid passes. The headline therefore describes a three-call system; per-run numbers are listed under it.
+- **Three runs per judge, majority verdict.** The headline therefore describes a three-call system; per-run numbers are listed under it.
+  - A criterion fails when at least 2 of 3 runs fail it, passes when at least 2 of 3 valid runs pass it, and is otherwise in review.
+  - An item fails when any criterion fails, passes only when at least 2 of 3 runs are valid passes on every criterion, and is otherwise in review. Every criterion can pass while the item is in review.
+  - For per-run numbers, a single errored run is review on the item and every criterion.
 - **Errors never count in the judge's favor.** A run with `status: error` is not a pass vote and not a fail vote for any criterion. An item that is neither a majority pass nor a majority fail is "routed to review": a miss for critical detection, a false alarm if the item is clean. Errors are also listed separately.
 - **Denominators are adjudicated counts**, printed next to the planned ones.
-- **Consistency**: share of items whose verdict changes across the 3 runs, overall and per criterion.
+- **Consistency**: share of items whose verdict changes across the 3 runs, overall and per criterion. Each run's verdict is pass, fail, or error; an error counts as a change.
 - **Hard passes** (see defect plan) count as clean; false alarms on them are also listed on their own line.
 - **Ambiguous items** are left out of everything above and get their own table: Casey's label, each judge's verdict, flip rate.
 - **Cost**: dollars and tokens per 100 items for each judge, counting all 3 calls.
