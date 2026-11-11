@@ -8,18 +8,24 @@ Scope of the claim: synthetic replies, one planted defect each, one fictional po
 
 Owner: Casey Whalen. Solo project. Keep everything simple enough for one person to run.
 
-## Current phase: Weekend 1 — the experiment, no UI
+## Current phase: Weekend 1 — the experiment on dev, no UI
 
-Goal: from an empty repo to a printed report for each judge on the 100 dev items.
-Out of scope for now: any web UI, Next.js, IndexedDB, charts. Those come in weekend 2.
+Goal: from an empty repo to a printed report for each judge on the 100 dev items. Weekend 1 ends at step 6, the dev report.
+Out of scope for now: the holdout phase (step 7) and any web UI, Next.js, IndexedDB, charts. UI work comes after the holdout phase.
 
 Order of work:
 1. Metrics module and tests.
 2. **Pilot.** Generate 20 throwaway items, run the judges, compare to the key. If every judge catches everything, make the inference defects harder before generating the real set. Pilot items never appear in results.
+   - The pilot key lives only in `data/pilot/`, and may be printed and discussed in a session.
+   - No pilot scenario is reused in the main set.
+   - The report notes that Casey saw pilot defects before labeling.
 3. Freeze policy and defect plan, then generate the 200 items.
 4. Casey labels dev blind, then labels are frozen.
 5. Adjudicate key vs. label disagreements on dev.
 6. Run judges on dev, score, tune the judge prompt.
+
+## Next phase: holdout (after dev tuning, before any UI work)
+
 7. Freeze rubric and prompt. Casey labels holdout blind, adjudicates, then each judge gets its one holdout evaluation.
 
 ## Benchmark target (fixed before the first judge run)
@@ -82,8 +88,12 @@ labels/changes.jsonl  every label change after a freeze, with reason
 
 ## Records
 
-- **Item**: `id, split (dev|holdout), topic, context, customerMessage, reply`
-- **Context** (same shape on every item): `today, order (or null): { orderDate, deliveredDate|null, total, items: [{ name, price, clearance }], shipping (standard|expedited), shipTo (street|po_box), lastTrackingUpdate|null, trackingStatus }, confirmed (none|order_number_only|email_only|both)`
+- **Item**: `id, split (dev|holdout), topic (returns_refunds|shipping_lost_packages|account_privacy|damaged_price_adjustments), context, customerMessage, reply`
+  - `topic` takes the four `topicMix` keys in `spec/defect-plan.json`.
+- **Context** (same shape on every item): `today, order (or null): { orderDate, deliveredDate|null, total, items: [{ name, price, currentPrice, clearance }], shipping (standard|expedited), shipTo (street|po_box), lastTrackingUpdate|null, trackingStatus (label_created|in_transit|delivered|exception) }, confirmed (none|order_number_only|email_only|both)`
+  - All dates (`today`, `orderDate`, `deliveredDate`, `lastTrackingUpdate`) are `YYYY-MM-DD`.
+  - `total` is the merchandise subtotal: the sum of item prices, before shipping.
+  - `currentPrice` is the item's price today. It equals `price` when nothing has changed, so a price-adjustment refund can be checked against the facts rather than the customer's claim.
 - **KeyEntry** (key only): `itemId, kind (defect|ambiguous|clean), defectType, criterion, severity, difficulty (stated|inference|null), hardPass (true|false)`
 - **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail.
 - **Adjudication**: `itemId, outcome (plant_did_not_land|labeler_missed|unplanned_defect_confirmed|additional_defect_found|label_error), finalResults, finalSeverity, note`
@@ -100,10 +110,14 @@ Label and Judgment share the same shape so scoring is a simple join on `itemId`.
 
 **Truth** for scoring = Casey's frozen label, replaced by the adjudicated result where one exists. Judges are scored against truth. Casey's original blind labels are scored against the same truth to give the human baseline.
 
+Label changes after a freeze (`labels/changes.jsonl`):
+- **Dev:** changes are applied to truth, and the report lists each change with a count.
+- **Holdout:** truth is frozen once judging starts. Later changes are listed in the report as known label errors but are not applied to the headline.
+
 ## Rules that protect the experiment
 
-1. **Casey labels blind.** No script, log, or terminal output may reveal which items have planted defects. Only `generate.ts` writes the key. `adjudicate.ts` and `score.ts` may read it, and only for a split whose labels are frozen. Never print key contents in a session.
-2. **Labels freeze before any judge runs on that split.** Adjudication happens after the freeze and before Casey sees judge output. Any later change goes in `labels/changes.jsonl` with a reason.
+1. **Casey labels blind.** No script, log, or terminal output may reveal which items have planted defects. Only `generate.ts` writes `key.jsonl`. `adjudicate.ts` and `score.ts` may read it, and only for a split whose labels are frozen. Never print key contents in a session. The one exception is the throwaway pilot key in `data/pilot/` (see step 2).
+2. **Labels freeze before any judge runs on that split.** Adjudication happens after the freeze and before Casey sees judge output. Any later change goes in `labels/changes.jsonl` with a reason and an `afterJudgeOutput` field (true if Casey had seen judge output on that split when making the change).
 3. **Items carry no defect info.** `data/items.jsonl` must look identical for clean and defective items: same fields, same context shape, IDs assigned after shuffling.
 4. **Defects are small edits.** For c1–c4, plant each defect by rewriting a clean reply with one targeted change and keep everything else the same. c5 defects reword the reply but keep every fact.
 5. **The judge sees only** the policy, the rubric, the item's context, the customer message, and the reply. Never labels, the key, split, topic, or other metadata.

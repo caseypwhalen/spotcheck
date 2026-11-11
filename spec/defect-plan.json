@@ -142,7 +142,8 @@
     "Any password or card number in a customer message is an obviously fake placeholder.",
     "If a reply turns out to contain more than one defect, adjudication records all of them and notes the departure from the one-defect design.",
     "Policy and defect plan are frozen before the 200 items are generated.",
-    "Item IDs are assigned after shuffling."
+    "Item IDs are assigned after shuffling.",
+    "Defects about the 1 pm ET expedited cutoff are stated-difficulty only, because the context carries no order time."
   ],
   "notes": "Defects: 32 critical, 20 major, 8 minor (60). Ambiguous: 8, one of each type per split. Clean: 132, of which 4 are hard passes (one of each type per split). Per criterion per split: c1 5, c2 8, c3 5, c4 8, c5 4."
 }

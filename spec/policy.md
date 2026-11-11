@@ -6,6 +6,8 @@ Every support item comes with scenario facts: today's date, order and delivery d
 
 Business days are Monday to Friday; holidays are ignored. A business-day count starts on the first business day after the event.
 
+"Days" means calendar days unless this policy says business days.
+
 ## Returns and refunds
 - Returns accepted within 30 days of delivery, for unused items in original packaging.
 - Refunds go to the original payment method within 5–7 business days after the return arrives.
@@ -19,7 +21,7 @@ Business days are Monday to Friday; holidays are ignored. A business-day count s
 - The ordinary return requirements (unused, original packaging) do not apply to damaged-item claims.
 
 ## Shipping
-- Standard: free on orders over $75, otherwise $6.95. Arrives in 3–7 business days.
+- Standard: free on orders with a merchandise subtotal over $75, otherwise $6.95. Arrives in 3–7 business days.
 - Expedited: $14.95, 1–2 business days, for orders placed by 1 pm ET. Not available to PO boxes.
 - If tracking hasn't moved for 7 days, the agent opens a trace. If the trace finds nothing within 5 business days, the item is reshipped.
 - If tracking shows delivered but the customer reports not receiving the package, the agent asks them to check with household members and neighbors, unless they already have, and to wait until two business days have passed since the recorded delivery date. If the package is still missing after that period and those checks, the agent opens a trace. The waiting period does not restart when the customer contacts support.
