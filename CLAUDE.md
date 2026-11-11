@@ -91,7 +91,7 @@ labels/changes.jsonl  every label change after a freeze, with reason
   - A `runId` is one judge configuration (model, rubricVersion, promptVersion, settings, split) and covers runs 1–3.
   - Run records go in `runs/<runId>.meta.jsonl`, one line per `runNumber`, so tokens and cost are recorded per call set.
   - `judge.ts` refuses to write if the `runId` already exists. For holdout, it also refuses if any earlier `runId` exists for that model and split.
-- **Judgment**: `runId, runNumber, itemId, status (ok|error), results: {criterionId: pass|fail}, severity, evidence: {criterionId: { quote, source (reply|customerMessage) }}, errorReason`
+- **Judgment**: `runId, runNumber, itemId, status (ok|error), results: {criterionId: pass|fail}, severity, evidence: {criterionId: { quote, source (reply|customerMessage) }}, errorReason (error only)`
   - Judgments go in `runs/<runId>.jsonl`, one line per item per `runNumber`.
   - An `ok` judgment has a verdict on all five criteria and exactly one quote per failed criterion.
   - An `error` judgment has empty `results` and `evidence`, null `severity`, and an `errorReason`. It casts no votes.
