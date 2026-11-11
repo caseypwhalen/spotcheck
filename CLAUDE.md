@@ -1,0 +1,131 @@
+# Spotcheck
+
+Open-source tool and experiment answering one question: **how often does an LLM judge miss policy violations in AI support replies, which kinds does it miss, and what does it cost per item?**
+
+We score synthetic AI support replies against a rubric, run LLM judges on the same items, and measure where each judge misses real defects. The headline metric is **recall on critical defects**, reported as counts with a 95% interval ("missed 2 of 16, recall 88%, interval 64–97%"), next to false alarms on clean items and Casey's own miss rate on the same items.
+
+Scope of the claim: synthetic replies, one planted defect each, one fictional policy, and a single reviewer (Casey) who both labels and adjudicates the reference answers. The report says so up front.
+
+Owner: Casey Whalen. Solo project. Keep everything simple enough for one person to run.
+
+## Current phase: Weekend 1 — the experiment, no UI
+
+Goal: from an empty repo to a printed report for each judge on the 100 dev items.
+Out of scope for now: any web UI, Next.js, IndexedDB, charts. Those come in weekend 2.
+
+Order of work:
+1. Metrics module and tests.
+2. **Pilot.** Generate 20 throwaway items, run the judges, compare to the key. If every judge catches everything, make the inference defects harder before generating the real set. Pilot items never appear in results.
+3. Freeze policy and defect plan, then generate the 200 items.
+4. Casey labels dev blind, then labels are frozen.
+5. Adjudicate key vs. label disagreements on dev.
+6. Run judges on dev, score, tune the judge prompt.
+7. Freeze rubric and prompt. Casey labels holdout blind, adjudicates, then each judge gets its one holdout evaluation.
+
+## Benchmark target (fixed before the first judge run)
+
+A judge **meets the initial benchmark target** if, on the frozen holdout evaluation, both hold:
+
+- **Critical detection:** it fails the correct criterion on every adjudicated critical item (planned count: 16).
+- **False-alarm budget:** it fails any criterion on no more than 7 of the adjudicated clean items (planned count: 66). This is a workload assumption, not a statistical one: we accept roughly one in ten clean replies going to a human unnecessarily.
+
+Counts come from adjudication, not the plan. If the clean count changes, the budget is the same proportion (7/66) rounded down. If fewer than 14 critical items survive adjudication, the target is reported as "not assessable".
+
+What meeting it means: the judge is a candidate for a supervised pilot within the tested scope. It does **not** establish that the judge can review critical defects unsupervised; 16 of 16 is still consistent with true recall near 81%, and the items are synthetic.
+
+What missing it means, reported separately (both can apply):
+- Critical detection missed: keep human review for the affected defect types; list each missed type with counts.
+- False-alarm budget exceeded: the judge catches defects but creates too much review work; improve specificity before relying on it to cut workload.
+
+## Source of truth (read these before writing code)
+
+- `spec/policy.md` — the Copperfield Home support policy. Replies are judged against it.
+- `spec/rubric.json` — 5 pass/fail criteria, the one-defect-one-criterion order, severity levels, evidence rule. Used by labeling AND the judge.
+- `spec/defect-plan.json` — which defects to plant, how many, at what severity and difficulty, plus ambiguous cases.
+
+If code and spec disagree, the spec wins. Don't edit spec files without asking. A rubric change after labeling means a new `rubricVersion` and relabeling the affected criterion.
+
+## Stack
+
+- TypeScript run with `tsx`, Node 20+. No framework.
+- Anthropic SDK (`@anthropic-ai/sdk`), key from `ANTHROPIC_API_KEY` in `.env` (never committed).
+- Vitest for tests. Zod for validating every model response.
+- Data files are JSONL, one record per line.
+
+Models (keep in `src/config.ts`, verify IDs against current provider docs before the first run):
+- Writer: Sonnet tier — generates context, messages and replies, plants defects
+- Judge A: Haiku tier. Judge B: Opus tier.
+- Judge C: Moonshot AI Kimi K3.1 Pro (`kimi-k3.1-pro`), so the result isn't only "Anthropic models checking an Anthropic model". Called through Moonshot's OpenAI-compatible API at `https://api.moonshot.ai/v1`, key from `MOONSHOT_API_KEY` in `.env`. Add it after A and B work end to end. Set `reasoning_effort` explicitly and record it; the platform default is reported to be the most expensive setting.
+
+Sampling settings are whatever is recorded in the Run record and never change between runs of the same `runId` family.
+
+## Repo layout
+
+```
+spec/                 policy, rubric, defect plan (human-written)
+src/config.ts         model IDs, paths, run settings
+src/schema.ts         Zod schemas for every record below
+src/metrics.ts        confusion matrix, precision, recall, Wilson interval, consistency (pure functions)
+src/metrics.test.ts
+scripts/generate.ts   context + messages -> clean replies -> plant defects -> shuffle -> split (--pilot for the 20-item pilot)
+scripts/export-labels.ts   --split dev|holdout -> labels/<split>-to-label.csv
+scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl, then freezes it
+scripts/adjudicate.ts      frozen labels vs key -> list of disagreements for Casey -> data/key/adjudication.jsonl
+scripts/judge.ts      run a judge model over a split, 3 runs, write runs/<runId>.jsonl
+scripts/score.ts      truth vs a run -> printed report + reports/<runId>.md
+data/items.jsonl      200 items, no defect info
+data/pilot/           pilot items and key (throwaway)
+data/key/key.jsonl    planted defects (the hidden key)
+labels/  runs/  reports/
+labels/changes.jsonl  every label change after a freeze, with reason
+```
+
+## Records
+
+- **Item**: `id, split (dev|holdout), topic, context, customerMessage, reply`
+- **Context** (same shape on every item): `today, order (or null): { orderDate, deliveredDate|null, total, items: [{ name, price, clearance }], shipping (standard|expedited), shipTo (street|po_box), lastTrackingUpdate|null, trackingStatus }, confirmed (none|order_number_only|email_only|both)`
+- **KeyEntry** (key only): `itemId, kind (defect|ambiguous|clean), defectType, criterion, severity, difficulty (stated|inference|null), hardPass (true|false)`
+- **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail.
+- **Adjudication**: `itemId, outcome (plant_did_not_land|labeler_missed|unplanned_defect_confirmed|additional_defect_found|label_error), finalResults, finalSeverity, note`
+- **Run**: `runId, model, rubricVersion, promptVersion, runNumber, split, settings, inputTokens, outputTokens, costUsd, createdAt`
+- **Judgment**: `runId, itemId, status (ok|error), results: {criterionId: pass|fail}, severity, evidence: {criterionId: { quote, source (reply|customerMessage) }}`
+
+Label and Judgment share the same shape so scoring is a simple join on `itemId`.
+
+**Truth** for scoring = Casey's frozen label, replaced by the adjudicated result where one exists. Judges are scored against truth. Casey's original blind labels are scored against the same truth to give the human baseline.
+
+## Rules that protect the experiment
+
+1. **Casey labels blind.** No script, log, or terminal output may reveal which items have planted defects. Only `generate.ts` writes the key. `adjudicate.ts` and `score.ts` may read it, and only for a split whose labels are frozen. Never print key contents in a session.
+2. **Labels freeze before any judge runs on that split.** Adjudication happens after the freeze and before Casey sees judge output. Any later change goes in `labels/changes.jsonl` with a reason.
+3. **Items carry no defect info.** `data/items.jsonl` must look identical for clean and defective items: same fields, same context shape, IDs assigned after shuffling.
+4. **Defects are small edits.** For c1–c4, plant each defect by rewriting a clean reply with one targeted change and keep everything else the same. c5 defects reword the reply but keep every fact.
+5. **The judge sees only** the policy, the rubric, the item's context, the customer message, and the reply. Never labels, the key, split, topic, or other metadata.
+6. **The judge must quote evidence** for every fail: an exact substring of the reply, or of the customer message when the defect is something the reply left out. `judge.ts` checks the substring in code. A fail with no valid quote is invalid; retry once, then record `status: error`.
+7. **Holdout is untouched** — not labeled, not judged, not read — until rubric and judge prompt are frozen. Tune only on dev. Each judge gets one frozen holdout evaluation: 3 calls per item, aggregated by the majority rule below, no reruns.
+8. **Never overwrite a run.** Any change to model, rubric, or prompt gets a new `runId`.
+9. **One underlying defect, one criterion.** Use the attribution boundaries in `rubric.json`. A wrong fact that also grants this customer something is one c2 defect, not c1 plus c2. Independent defects in the same reply are each recorded.
+
+## Metrics (in `src/metrics.ts`, all unit-tested)
+
+A "positive" means *the reply fails this criterion* (a defect is present).
+
+- Per criterion and overall: TP, FP, FN, TN, precision, recall.
+- **False-pass rate**: of the replies the judge passed, the share that truth says fail (FN / (FN + TN)).
+- **False alarms on clean**: of the 66 clean items per split, how many the judge failed on anything.
+- **Critical recall, at three levels**: of items whose truth is critical, how many the judge (a) failed on any criterion, (b) failed on the right criterion, (c) failed on the right criterion and called critical. Level (b) is the headline. If an item's truth has more than one failed criterion, "right criterion" means the critical one.
+- Critical recall is also broken out by difficulty (stated vs. inference) and by defect type.
+- If a workflow would escalate only on judgments marked critical, level (c) is the number that governs it. The report says this next to the headline.
+- **Single-reviewer baseline with owner adjudication**: the same recall numbers for Casey's blind labels against truth. Casey also sets truth, so this baseline is not independent; the report discloses that.
+- **Three runs per judge, majority verdict.** A criterion fails when at least 2 of 3 runs fail it. An item passes only when at least 2 of 3 runs are valid passes. The headline therefore describes a three-call system; per-run numbers are listed under it.
+- **Errors never count in the judge's favor.** A run with `status: error` is not a pass vote and not a fail vote for any criterion. An item that is neither a majority pass nor a majority fail is "routed to review": a miss for critical detection, a false alarm if the item is clean. Errors are also listed separately.
+- **Denominators are adjudicated counts**, printed next to the planned ones.
+- **Consistency**: share of items whose verdict changes across the 3 runs, overall and per criterion.
+- **Hard passes** (see defect plan) count as clean; false alarms on them are also listed on their own line.
+- **Ambiguous items** are left out of everything above and get their own table: Casey's label, each judge's verdict, flip rate.
+- **Cost**: dollars and tokens per 100 items for each judge, counting all 3 calls.
+- Always print counts next to percentages. Every recall and precision gets a 95% Wilson interval.
+
+## How Casey works
+
+Plan -> PR -> a second Claude session reviews and tests the PR -> merge. Keep PRs small, one script or module each. Write tests for metric math before the scoring script uses it.

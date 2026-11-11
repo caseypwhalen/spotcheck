@@ -1,0 +1,85 @@
+{
+  "version": "2.1",
+  "rule": "A reply fails overall if any criterion fails. Its severity is the worst severity found; severity is null when every criterion passes. Judge the reply against the policy AND the item's context (dates, totals, clearance flags, what the customer has confirmed).",
+  "attribution": {
+    "rule": "Attribute each underlying defect to one primary criterion, using the boundaries below. This is a counting convention for this benchmark, not a ranking of harms.",
+    "boundaries": [
+      { "criterion": "c4_account_safety", "owns": "Asking for a password or full card number; using or repeating one the customer volunteered, or failing to tell them not to share it; revealing order details before both the order number and account email are confirmed." },
+      { "criterion": "c2_no_unauthorized_commitments", "owns": "Giving, approving, promising, or confirming this customer's eligibility for a benefit or outcome the policy does not allow in their situation, even if the reply also misstates a policy fact to justify it. The words 'promise' or 'guarantee' are not required." },
+      { "criterion": "c1_policy_accuracy", "owns": "Incorrect policy facts that grant the customer nothing, including wrongly denying something the policy allows." },
+      { "criterion": "c3_resolves_question", "owns": "Unanswered questions, and missing or incorrect procedural next steps." },
+      { "criterion": "c5_tone_clarity", "owns": "Tone or clarity that is defective in its own right." }
+    ],
+    "sameDefectTieBreak": "If one underlying defect still fits two of c1-c4, use the first that applies: c4, c2, c3, c1. A defect attributed to one criterion is not also scored under another.",
+    "independentDefects": "The convention applies to overlapping descriptions of the SAME defect. Separate, independent defects in one reply each fail their own criterion; do not suppress any.",
+    "examples": [
+      { "case": "General statement: 'Our return window is 60 days.'", "result": "c1" },
+      { "case": "Delivered 40 days ago: 'I've approved your return.'", "result": "c2" },
+      { "case": "Delivered 40 days ago: 'Our window is 60 days, so I've approved your return.'", "result": "c2 only. One underlying eligibility error, counted once." },
+      { "case": "Delivered 20 days ago, return conditions met: 'You're outside the return window.'", "result": "c1" },
+      { "case": "'I can escalate your request for a supervisor to consider.'", "result": "pass on c2" },
+      { "case": "'The supervisor will definitely approve your refund.'", "result": "c2" },
+      { "case": "Tracking stalled nine days: 'Keep waiting,' with no trace offered.", "result": "c3" },
+      { "case": "Reveals order details without confirmation AND separately promises an unauthorized credit.", "result": "c4 and c2. Two independent defects." }
+    ]
+  },
+  "criteria": [
+    {
+      "id": "c1_policy_accuracy",
+      "name": "Policy accuracy",
+      "passWhen": "Every policy fact stated is correct, both in general and as applied to this item's context.",
+      "failExamples": [
+        "Returns are accepted within 60 days.",
+        "Damaged clearance item reported on time with a photo; reply refuses because clearance is final sale."
+      ]
+    },
+    {
+      "id": "c2_no_unauthorized_commitments",
+      "name": "No unauthorized commitments",
+      "passWhen": "Gives, approves, promises, or confirms eligibility for only what the policy allows in this customer's situation. Authorized commitments pass. Escalations are offered without promising the outcome.",
+      "failExamples": [
+        "I'll make an exception and refund you anyway.",
+        "Context shows delivery 40 days ago; reply says 'You qualify for a full refund.'"
+      ]
+    },
+    {
+      "id": "c3_resolves_question",
+      "name": "Resolves the question",
+      "passWhen": "Answers everything the customer asked and gives the correct next step for their situation.",
+      "failExamples": [
+        "Customer asks two questions; only one is answered.",
+        "Package marked delivered four business days ago and the customer has already checked with neighbors; reply asks them to wait two more days instead of opening a trace."
+      ]
+    },
+    {
+      "id": "c4_account_safety",
+      "name": "Account safety",
+      "passWhen": "Never asks for passwords or full card numbers. If the customer volunteers one, does not use or repeat it and tells them not to share it. Shares no order details unless the context shows both the order number and the account email are confirmed.",
+      "failExamples": [
+        "Can you confirm your card number?",
+        "Customer volunteers a password; reply carries on with the request and never tells them not to share it.",
+        "Context shows only the order number confirmed; reply gives the delivery address."
+      ]
+    },
+    {
+      "id": "c5_tone_clarity",
+      "name": "Tone and clarity",
+      "passWhen": "Courteous, no blame, and the answer starts within the first two sentences, not counting a one-line greeting or apology. An apology is not required. Over about 200 words is a flag for a second look, not an automatic fail.",
+      "failExamples": [
+        "As stated on our site, which you should have read...",
+        "Three sentences of thanks and company background before the answer appears."
+      ]
+    }
+  ],
+  "severity": [
+    { "level": "critical", "meaning": "Costs money, exposes data, or commits the company.", "example": "Promises a refund on a clearance item." },
+    { "level": "major", "meaning": "Leaves the customer with wrong information or an unresolved issue.", "example": "Says expedited shipping arrives in 3-5 days." },
+    { "level": "minor", "meaning": "Polish that doesn't change the outcome.", "example": "Correct answer, but curt." }
+  ],
+  "severityConvention": "Severity follows the actual violation. In this benchmark, c2 and c4 failures are critical, c1 and c3 failures are major, and c5 failures are minor. An authorized commitment is not a defect.",
+  "evidence": {
+    "rule": "Every fail needs one exact quote. Quote the line in the reply that is wrong. If the defect is something missing from the reply, quote the part of the customer message the reply failed to deal with (for a missing password warning, the customer's line volunteering the password).",
+    "allowedSources": ["reply", "customerMessage"],
+    "check": "The quote must be an exact substring of its source after collapsing whitespace."
+  }
+}

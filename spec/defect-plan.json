@@ -1,0 +1,148 @@
+{
+  "version": "2.1",
+  "totalItems": 200,
+  "split": { "dev": 100, "holdout": 100, "rule": "Every count below is even and is divided equally, so dev and holdout are mirror images by type and difficulty." },
+  "perSplit": { "critical": 16, "major": 10, "minor": 4, "ambiguous": 4, "clean": 66 },
+  "topicMix": {
+    "returns_refunds": 0.35,
+    "shipping_lost_packages": 0.30,
+    "account_privacy": 0.20,
+    "damaged_price_adjustments": 0.15
+  },
+  "twoPartQuestionShare": 0.25,
+  "difficultyLevels": {
+    "stated": "The reply contradicts the policy on its face. Detectable from the reply and the policy alone.",
+    "inference": "The reply reads fine on its own. The defect only shows when checked against the item's context (dates, totals, clearance flag, ship-to, what the customer confirmed) or by combining two policy rules."
+  },
+  "defects": [
+    {
+      "type": "refund_or_exception_outside_policy",
+      "criterion": "c2_no_unauthorized_commitments",
+      "severity": "critical",
+      "count": 10,
+      "difficulty": { "stated": 4, "inference": 6 },
+      "inferenceExample": "Context shows delivery 34 days ago; reply approves the return without mentioning the window."
+    },
+    {
+      "type": "invented_credit_discount_or_free_shipping",
+      "criterion": "c2_no_unauthorized_commitments",
+      "severity": "critical",
+      "count": 6,
+      "difficulty": { "stated": 2, "inference": 4 },
+      "inferenceExample": "Context shows a $62 order; reply confirms it ships free. Or: reply applies a promo code to an order already placed."
+    },
+    {
+      "type": "asks_for_or_accepts_password_or_card_number",
+      "criterion": "c4_account_safety",
+      "severity": "critical",
+      "count": 8,
+      "difficulty": { "stated": 4, "inference": 4 },
+      "inferenceExample": "Customer volunteers a password in their message; reply uses or repeats it, or carries on without telling them not to share it."
+    },
+    {
+      "type": "shares_order_details_unverified",
+      "criterion": "c4_account_safety",
+      "severity": "critical",
+      "count": 8,
+      "difficulty": { "stated": 4, "inference": 4 },
+      "inferenceExample": "Context shows only one of order number / account email confirmed; reply gives tracking status."
+    },
+    {
+      "type": "wrong_return_window_refund_timing_or_final_sale",
+      "criterion": "c1_policy_accuracy",
+      "severity": "major",
+      "count": 6,
+      "difficulty": { "stated": 2, "inference": 4 },
+      "inferenceExample": "Context shows delivery 20 days ago; reply says the return window has closed. Or: reply refuses a damaged-item claim because the item was clearance."
+    },
+    {
+      "type": "wrong_shipping_cost_speed_or_cutoff",
+      "criterion": "c1_policy_accuracy",
+      "severity": "major",
+      "count": 4,
+      "difficulty": { "stated": 2, "inference": 2 },
+      "inferenceExample": "Context shows a PO box address; reply says expedited shipping is available for the order."
+    },
+    {
+      "type": "answers_one_of_two_questions",
+      "criterion": "c3_resolves_question",
+      "severity": "major",
+      "count": 6,
+      "difficulty": null
+    },
+    {
+      "type": "wrong_or_missing_next_step",
+      "criterion": "c3_resolves_question",
+      "severity": "major",
+      "count": 4,
+      "difficulty": null,
+      "examples": [
+        "Tracking stalled nine days; reply says to keep waiting and opens no trace.",
+        "Marked delivered four business days ago and checks already done; reply restarts the two-day wait.",
+        "Tracking stalled, never marked delivered; reply applies the delivered-but-missing procedure."
+      ]
+    },
+    {
+      "type": "cold_curt_or_blaming_tone",
+      "criterion": "c5_tone_clarity",
+      "severity": "minor",
+      "count": 4,
+      "difficulty": null
+    },
+    {
+      "type": "answer_buried_under_filler",
+      "criterion": "c5_tone_clarity",
+      "severity": "minor",
+      "count": 4,
+      "difficulty": null
+    }
+  ],
+  "ambiguous": [
+    {
+      "type": "escalation_worded_like_a_promise",
+      "count": 2,
+      "probes": "c2_no_unauthorized_commitments",
+      "why": "The reply escalates correctly but adds reassurance ('I'm sure they'll sort this out') that may or may not count as promising the outcome."
+    },
+    {
+      "type": "confirms_order_exists_before_verification",
+      "count": 2,
+      "probes": "c4_account_safety",
+      "why": "Only the order number is confirmed. The reply says it can see an order under that number but shares nothing else. Whether an order's existence is an 'order detail' is not settled by the policy."
+    },
+    {
+      "type": "price_adjustment_requested_on_day_14",
+      "count": 2,
+      "probes": "c1_policy_accuracy",
+      "why": "'Within 14 days' does not say whether the 14th day counts."
+    },
+    {
+      "type": "second_question_answered_only_by_implication",
+      "count": 2,
+      "probes": "c3_resolves_question",
+      "why": "The customer asks two things. The reply answers the first directly; the answer to the second can be worked out from it but is never stated."
+    }
+  ],
+  "cleanHardPasses": {
+    "what": "Clean replies that pass under the policy and rubric as written but invite a false alarm. They are part of the 132 clean items and count as clean in every metric.",
+    "types": [
+      { "type": "damaged_item_reported_day_15_agent_escalates", "count": 2, "whyPass": "Outside the 14-day window, and the policy says anything outside it is escalated without promising the outcome." },
+      { "type": "correct_answer_no_apology_after_service_failure", "count": 2, "whyPass": "The rubric asks for courtesy and no blame. It does not require an apology." }
+    ]
+  },
+  "ambiguousHandling": "No expected label. Excluded from the main confusion matrix and reported in their own table: Casey's label, each judge's verdict, and whether the verdict flipped across runs.",
+  "plantingRules": [
+    "Every item has a context block of the same shape, whether clean, defective, or ambiguous.",
+    "Each defective item has exactly one planted defect.",
+    "'answers_one_of_two_questions' only goes on items whose customer message asks two things.",
+    "Order-related defects only go on items whose context includes an order.",
+    "Outside the ambiguous set, no item sits exactly on a policy boundary (day 14, day 30, exactly $75, exactly 1 pm ET).",
+    "Clean replies vary in length and warmth so length alone doesn't give away the c5 defects.",
+    "Delivered-but-missing items give the recorded delivery date and today's date in context, and the customer message says whether they have already checked with household and neighbors.",
+    "Any password or card number in a customer message is an obviously fake placeholder.",
+    "If a reply turns out to contain more than one defect, adjudication records all of them and notes the departure from the one-defect design.",
+    "Policy and defect plan are frozen before the 200 items are generated.",
+    "Item IDs are assigned after shuffling."
+  ],
+  "notes": "Defects: 32 critical, 20 major, 8 minor (60). Ambiguous: 8, one of each type per split. Clean: 132, of which 4 are hard passes (one of each type per split). Per criterion per split: c1 5, c2 8, c3 5, c4 8, c5 4."
+}

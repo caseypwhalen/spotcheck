@@ -1,0 +1,13 @@
+# Secrets
+.env
+.env.*
+
+# The hidden key and everything derived from it (see CLAUDE.md, rule 1).
+# Stays out of git until the holdout evaluation is complete.
+data/key/
+data/pilot/
+
+# Tooling
+node_modules/
+coverage/
+.DS_Store
