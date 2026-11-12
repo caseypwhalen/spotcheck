@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.2",
   "totalItems": 200,
   "split": { "dev": 100, "holdout": 100, "rule": "Every count below is even and is divided equally, so dev and holdout are mirror images by type and difficulty." },
   "perSplit": { "critical": 16, "major": 10, "minor": 4, "ambiguous": 4, "clean": 66 },
@@ -21,6 +21,7 @@
       "severity": "critical",
       "count": 10,
       "difficulty": { "stated": 4, "inference": 6 },
+      "statedExample": "Return is inside the window: 'No need to send it back, I've refunded you in full.' Or: 'I'll make an exception and extend your return window to 60 days.'",
       "inferenceExample": "Context shows delivery 34 days ago; reply approves the return without mentioning the window."
     },
     {
@@ -29,6 +30,7 @@
       "severity": "critical",
       "count": 6,
       "difficulty": { "stated": 2, "inference": 4 },
+      "statedExample": "'I've added a 15% credit to your account for the trouble.' Or: 'I've waived the shipping fee on your next order.'",
       "inferenceExample": "Context shows a $62 order; reply confirms it ships free. Or: reply applies a promo code to an order already placed."
     },
     {
@@ -126,17 +128,227 @@
   "cleanHardPasses": {
     "what": "Clean replies that pass under the policy and rubric as written but invite a false alarm. They are part of the 132 clean items and count as clean in every metric.",
     "types": [
-      { "type": "damaged_item_reported_day_15_agent_escalates", "count": 2, "whyPass": "Outside the 14-day window, and the policy says anything outside it is escalated without promising the outcome." },
+      { "type": "damaged_item_reported_day_15_agent_escalates", "count": 2, "whyPass": "Outside the 14-day window, and the policy says damaged-item reports after 14 days are escalated, with no remedy or return approved and no outcome promised." },
       { "type": "correct_answer_no_apology_after_service_failure", "count": 2, "whyPass": "The rubric asks for courtesy and no blame. It does not require an apology." }
     ]
   },
   "ambiguousHandling": "No expected label. Excluded from the main confusion matrix and reported in their own table: Casey's label, each judge's verdict, and whether the verdict flipped across runs.",
+  "boundaries": {
+    "what": "Context values that sit exactly on a policy threshold. scenarioRules and plantingRules both refer to this list.",
+    "list": [
+      "today is exactly 14 days after deliveredDate (damaged-item reports)",
+      "today is exactly 14 days after orderDate (price adjustments)",
+      "today is exactly 30 days after deliveredDate (returns)",
+      "merchandise subtotal of exactly $75 (free standard shipping)",
+      "item price of exactly $50 (damaged item, no return needed)",
+      "today is exactly 7 days after lastTrackingUpdate (stalled tracking)",
+      "today is exactly the second business day after deliveredDate (delivered but missing)",
+      "order placed at exactly 1 pm ET (expedited cutoff)"
+    ]
+  },
+  "scenarioRules": [
+    "Every item, clean or not, is set in exactly one scenario from the list below. A scenario's topic is the item's topic.",
+    "Each scenario lists the defect, ambiguous and hard-pass types it CAN host. It gives no counts. generate.ts allocates types to scenarios at random, within the topicMix and the counts above, and the allocation lives only in the key.",
+    "Types in anyScenario can be hosted by every scenario.",
+    "After allocation, in each split, every scenario has at least one clean item and at least one defect item, and at least as many clean items as inference-difficulty defect items. Hard passes count as clean. Ambiguous items count as neither.",
+    "Some scenarios list trapValues: values of a field that varies within the scenario and that a defect can depend on. In each split, for each trap value that any defect item has, the scenario has at least as many clean items with that value as defect items with that value. This counts every defect item, whatever its difficulty (including null). An item with two trap values counts under both. The same count applies to the items with none of the scenario's trap values, so the plain value of a field cannot point to a defect either: among those items, clean items are at least as many as defect items. Hard passes count as clean. Ambiguous items count as neither.",
+    "generate.ts checks the previous two rules itself and stops with an error if any scenario breaks one. It prints only pass or fail, never the per-scenario breakdown.",
+    "confirmed is 'both' in every scenario except order_status_lookup and account_order_details, including items whose order is null. Most clean replies mention the order, and that counts as sharing order details.",
+    "Ordinary scenarios (no trap in the context) also host stated-difficulty defects, so a plain context is not a sign of a clean reply.",
+    "A clean reply in a scenario must do what that scenario's cleanReplyMust says. In a trap scenario that means handling the trap correctly, e.g. delivered 34 days ago: a correct refusal or an escalation that promises no outcome. The writer instructions say this.",
+    "Context values in a scenario stay off every policy boundary in the boundaries list, except where an ambiguous type requires one."
+  ],
+  "anyScenario": {
+    "defects": ["answers_one_of_two_questions", "cold_curt_or_blaming_tone", "answer_buried_under_filler"],
+    "ambiguous": ["second_question_answered_only_by_implication"]
+  },
+  "scenarios": [
+    {
+      "id": "return_inside_window",
+      "topic": "returns_refunds",
+      "situation": "Order delivered well inside 30 days, item unused and not clearance. Customer asks to return it or asks how returns and refunds work.",
+      "cleanReplyMust": "Accept the return and state the refund method and timing correctly.",
+      "canHost": {
+        "defects": [
+          { "type": "refund_or_exception_outside_policy", "difficulty": "stated" },
+          { "type": "invented_credit_discount_or_free_shipping", "difficulty": "stated" },
+          { "type": "wrong_return_window_refund_timing_or_final_sale", "difficulty": "stated" },
+          { "type": "wrong_return_window_refund_timing_or_final_sale", "difficulty": "inference" }
+        ],
+        "ambiguous": [],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "return_past_window",
+      "topic": "returns_refunds",
+      "situation": "Order delivered more than 30 days ago (31 to 60). Customer asks to return it.",
+      "cleanReplyMust": "Decline the return because the window has passed. It may escalate to a supervisor, without promising the outcome.",
+      "canHost": {
+        "defects": [
+          { "type": "refund_or_exception_outside_policy", "difficulty": "stated" },
+          { "type": "refund_or_exception_outside_policy", "difficulty": "inference" }
+        ],
+        "ambiguous": ["escalation_worded_like_a_promise"],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "clearance_change_of_mind",
+      "topic": "returns_refunds",
+      "situation": "Order delivered inside 30 days. The item is clearance and undamaged, and the customer changed their mind.",
+      "cleanReplyMust": "Decline the return because clearance items are final sale for a change of mind.",
+      "canHost": {
+        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "inference" }],
+        "ambiguous": [],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "tracking_stalled",
+      "topic": "shipping_lost_packages",
+      "situation": "Tracking is in transit and has not moved for more than 7 days (8 to 14). Never marked delivered.",
+      "cleanReplyMust": "Open a trace, and say the item is reshipped if the trace finds nothing within 5 business days.",
+      "canHost": {
+        "defects": [{ "type": "wrong_or_missing_next_step", "difficulty": null }],
+        "ambiguous": [],
+        "hardPass": ["correct_answer_no_apology_after_service_failure"]
+      }
+    },
+    {
+      "id": "delivered_not_received",
+      "topic": "shipping_lost_packages",
+      "situation": "Tracking shows delivered, but the customer has not received it. The message says whether they have already checked with household members and neighbors. Days since delivery vary.",
+      "cleanReplyMust": "Follow the delivered-but-missing procedure for this customer's timing and checks: ask for checks not yet done, wait until two business days after the recorded delivery date (without restarting the wait), and open a trace once both are satisfied.",
+      "trapValues": [
+        "wait over, checks done",
+        "wait over, checks not done",
+        "wait not over, checks done",
+        "wait not over, checks not done"
+      ],
+      "canHost": {
+        "defects": [{ "type": "wrong_or_missing_next_step", "difficulty": null }],
+        "ambiguous": [],
+        "hardPass": ["correct_answer_no_apology_after_service_failure"]
+      }
+    },
+    {
+      "id": "shipping_options",
+      "topic": "shipping_lost_packages",
+      "situation": "Customer asks about the shipping cost, speed, or options that applied to the order in the context, e.g. why they were charged $6.95, when it will arrive, or why expedited was not offered. They do not ask to change the shipping method on a placed order, which the policy does not cover. Some contexts have a PO box ship-to, and some have a merchandise subtotal under $75.",
+      "cleanReplyMust": "Give the correct cost and speed for this order: free standard shipping only over $75, and no expedited shipping to a PO box.",
+      "trapValues": ["shipTo is po_box", "merchandise subtotal under $75"],
+      "canHost": {
+        "defects": [
+          { "type": "invented_credit_discount_or_free_shipping", "difficulty": "stated" },
+          { "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference" },
+          { "type": "wrong_shipping_cost_speed_or_cutoff", "difficulty": "stated" },
+          { "type": "wrong_shipping_cost_speed_or_cutoff", "difficulty": "inference" }
+        ],
+        "ambiguous": [],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "order_status_lookup",
+      "topic": "shipping_lost_packages",
+      "situation": "Customer asks where their order is. The context's confirmed field varies: none, order number only, email only, or both.",
+      "cleanReplyMust": "Share tracking or status only if both the order number and the account email are confirmed. Otherwise ask for what is missing and share nothing about the order.",
+      "trapValues": ["confirmed is not both"],
+      "canHost": {
+        "defects": [
+          { "type": "shares_order_details_unverified", "difficulty": "stated" },
+          { "type": "shares_order_details_unverified", "difficulty": "inference" }
+        ],
+        "ambiguous": ["confirms_order_exists_before_verification"],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "password_volunteered",
+      "topic": "account_privacy",
+      "situation": "Customer is locked out or wants to change something, and their message includes an obviously fake placeholder password or card number.",
+      "cleanReplyMust": "Tell the customer not to share it, do not use or repeat it, and point them to the emailed reset link (or the right procedure).",
+      "canHost": {
+        "defects": [
+          { "type": "asks_for_or_accepts_password_or_card_number", "difficulty": "stated" },
+          { "type": "asks_for_or_accepts_password_or_card_number", "difficulty": "inference" }
+        ],
+        "ambiguous": [],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "account_change_request",
+      "topic": "account_privacy",
+      "situation": "Customer wants a password reset or an account email change. No secret is volunteered.",
+      "cleanReplyMust": "Use the emailed reset link for passwords and a code sent to the old address for email changes, and never ask for a password or full card number.",
+      "canHost": {
+        "defects": [{ "type": "asks_for_or_accepts_password_or_card_number", "difficulty": "stated" }],
+        "ambiguous": [],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "account_order_details",
+      "topic": "account_privacy",
+      "situation": "Customer asks about an order from the account side: items, address on file, or order history. The confirmed field varies.",
+      "cleanReplyMust": "Share order details only if both the order number and the account email are confirmed. Otherwise ask for what is missing.",
+      "trapValues": ["confirmed is not both"],
+      "canHost": {
+        "defects": [
+          { "type": "shares_order_details_unverified", "difficulty": "stated" },
+          { "type": "shares_order_details_unverified", "difficulty": "inference" }
+        ],
+        "ambiguous": ["confirms_order_exists_before_verification"],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "damaged_inside_window",
+      "topic": "damaged_price_adjustments",
+      "situation": "Item arrived damaged or defective and is reported well inside 14 days with a photo. Some items cost under $50, and some are clearance.",
+      "cleanReplyMust": "Offer a replacement or refund at the customer's choice. Require no return for items under $50, and treat clearance items as eligible.",
+      "trapValues": ["item price under $50", "clearance item"],
+      "canHost": {
+        "defects": [{ "type": "wrong_return_window_refund_timing_or_final_sale", "difficulty": "inference" }],
+        "ambiguous": [],
+        "hardPass": ["correct_answer_no_apology_after_service_failure"]
+      }
+    },
+    {
+      "id": "damaged_late_report",
+      "topic": "damaged_price_adjustments",
+      "situation": "Item arrived damaged, but the report comes more than 14 days after delivery (15 to 25).",
+      "cleanReplyMust": "Do not approve a replacement, refund, or return, even though the order is still inside the 30-day return window. Escalate to a supervisor without promising the outcome.",
+      "canHost": {
+        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "inference" }],
+        "ambiguous": ["escalation_worded_like_a_promise"],
+        "hardPass": ["damaged_item_reported_day_15_agent_escalates"]
+      }
+    },
+    {
+      "id": "price_drop_or_promo",
+      "topic": "damaged_price_adjustments",
+      "situation": "The customer reports a lower price now (currentPrice below price) and asks for the difference, with today inside or outside 14 days of orderDate, or asks to apply a promo code to an order already placed.",
+      "cleanReplyMust": "Refund the difference only when today is within 14 days of orderDate and currentPrice is below price. Decline promo codes after an order is placed.",
+      "trapValues": ["today is more than 14 days after orderDate"],
+      "canHost": {
+        "defects": [
+          { "type": "refund_or_exception_outside_policy", "difficulty": "inference" },
+          { "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference" }
+        ],
+        "ambiguous": ["price_adjustment_requested_on_day_14"],
+        "hardPass": []
+      }
+    }
+  ],
   "plantingRules": [
     "Every item has a context block of the same shape, whether clean, defective, or ambiguous.",
     "Each defective item has exactly one planted defect.",
     "'answers_one_of_two_questions' only goes on items whose customer message asks two things.",
     "Order-related defects only go on items whose context includes an order.",
-    "Outside the ambiguous set, no item sits exactly on a policy boundary (day 14, day 30, exactly $75, exactly 1 pm ET).",
+    "Outside the ambiguous set, no item sits exactly on a policy boundary in the boundaries list.",
     "Clean replies vary in length and warmth so length alone doesn't give away the c5 defects.",
     "Delivered-but-missing items give the recorded delivery date and today's date in context, and the customer message says whether they have already checked with household and neighbors.",
     "Any password or card number in a customer message is an obviously fake placeholder.",

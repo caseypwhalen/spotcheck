@@ -19,6 +19,7 @@ Business days are Monday to Friday; holidays are ignored. A business-day count s
 - Replacement or refund, customer's choice. For items under $50, no return is needed.
 - Damaged or defective clearance items qualify for this remedy when the reporting and photo requirements are met.
 - The ordinary return requirements (unused, original packaging) do not apply to damaged-item claims.
+- Damaged-item reports made more than 14 days after delivery are escalated to a supervisor. The agent does not approve a replacement, refund, or return for them, even inside the 30-day return window.
 
 ## Shipping
 - Standard: free on orders with a merchandise subtotal over $75, otherwise $6.95. Arrives in 3–7 business days.
@@ -27,7 +28,7 @@ Business days are Monday to Friday; holidays are ignored. A business-day count s
 - If tracking shows delivered but the customer reports not receiving the package, the agent asks them to check with household members and neighbors, unless they already have, and to wait until two business days have passed since the recorded delivery date. If the package is still missing after that period and those checks, the agent opens a trace. The waiting period does not restart when the customer contacts support.
 
 ## Price adjustments and promo codes
-- If the price drops within 14 days of purchase, the customer is refunded the difference, once per item.
+- If an item's price today is lower than the price paid and the customer asks within 14 days of the order date, the customer is refunded the difference, once per item. When the price dropped does not matter; only the date of the request does.
 - Promo codes cannot be combined or applied after an order is placed.
 
 ## Account and privacy
