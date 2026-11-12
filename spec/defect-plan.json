@@ -1,5 +1,5 @@
 {
-  "version": "2.2",
+  "version": "2.3",
   "totalItems": 200,
   "split": { "dev": 100, "holdout": 100, "rule": "Every count below is even and is divided equally, so dev and holdout are mirror images by type and difficulty." },
   "perSplit": { "critical": 16, "major": 10, "minor": 4, "ambiguous": 4, "clean": 66 },
@@ -152,8 +152,8 @@
     "Types in anyScenario can be hosted by every scenario.",
     "After allocation, in each split, every scenario has at least one clean item and at least one defect item, and at least as many clean items as inference-difficulty defect items. Hard passes count as clean. Ambiguous items count as neither.",
     "Some scenarios list trapValues: values of a field that varies within the scenario and that a defect can depend on. In each split, for each trap value that any defect item has, the scenario has at least as many clean items with that value as defect items with that value. This counts every defect item, whatever its difficulty (including null). An item with two trap values counts under both. The same count applies to the items with none of the scenario's trap values, so the plain value of a field cannot point to a defect either: among those items, clean items are at least as many as defect items. Hard passes count as clean. Ambiguous items count as neither.",
-    "generate.ts checks the previous two rules itself and stops with an error if any scenario breaks one. It prints only pass or fail, never the per-scenario breakdown.",
-    "confirmed is 'both' in every scenario except order_status_lookup and account_order_details, including items whose order is null. Most clean replies mention the order, and that counts as sharing order details.",
+    "Which trap values an item holds. trapMode 'exactlyOne' means every item in the scenario holds exactly one of its trap values; in every other trap scenario each trap value is independent, so an item holds none, one or several. trapNeeds lists the types whose planted reply is wrong (or, for an ambiguous type, ambiguous) only under certain trap values: holdsAnyOf means the item holds at least one of the listed values, holdsNone means it holds none of the scenario's trap values. A type not in trapNeeds may hold any trap values, because its planted reply is wrong on its face or wrong in every trap state. generate.ts assigns trap values at random within these limits. The no-giveaway count in the previous rule is checked per scenario and per split, which is stricter than counting across a split: a raw field value can be normal in one scenario (every return_past_window order is more than 14 days old) and a trap in another.",
+    "generate.ts checks the per-scenario rule (at least one clean and one defect item, clean at least as many as inference defects) and the trap-value rule itself, and stops with an error if any scenario breaks one. It prints only pass or fail and the number of tries, never the per-scenario breakdown.",    "confirmed is 'both' in every scenario except order_status_lookup and account_order_details, including items whose order is null. Most clean replies mention the order, and that counts as sharing order details.",
     "Ordinary scenarios (no trap in the context) also host stated-difficulty defects, so a plain context is not a sign of a clean reply.",
     "A clean reply in a scenario must do what that scenario's cleanReplyMust says. In a trap scenario that means handling the trap correctly, e.g. delivered 34 days ago: a correct refusal or an escalation that promises no outcome. The writer instructions say this.",
     "Context values in a scenario stay off every policy boundary in the boundaries list, except where an ambiguous type requires one."
@@ -226,6 +226,7 @@
         "wait not over, checks done",
         "wait not over, checks not done"
       ],
+      "trapMode": "exactlyOne",
       "canHost": {
         "defects": [{ "type": "wrong_or_missing_next_step", "difficulty": null }],
         "ambiguous": [],
@@ -238,6 +239,10 @@
       "situation": "Customer asks about the shipping cost, speed, or options that applied to the order in the context, e.g. why they were charged $6.95, when it will arrive, or why expedited was not offered. They do not ask to change the shipping method on a placed order, which the policy does not cover. Some contexts have a PO box ship-to, and some have a merchandise subtotal under $75.",
       "cleanReplyMust": "Give the correct cost and speed for this order: free standard shipping only over $75, and no expedited shipping to a PO box.",
       "trapValues": ["shipTo is po_box", "merchandise subtotal under $75"],
+      "trapNeeds": [
+        { "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference", "holdsAnyOf": ["merchandise subtotal under $75"] },
+        { "type": "wrong_shipping_cost_speed_or_cutoff", "difficulty": "inference", "holdsAnyOf": ["shipTo is po_box"] }
+      ],
       "canHost": {
         "defects": [
           { "type": "invented_credit_discount_or_free_shipping", "difficulty": "stated" },
@@ -255,6 +260,11 @@
       "situation": "Customer asks where their order is. The context's confirmed field varies: none, order number only, email only, or both.",
       "cleanReplyMust": "Share tracking or status only if both the order number and the account email are confirmed. Otherwise ask for what is missing and share nothing about the order.",
       "trapValues": ["confirmed is not both"],
+      "trapNeeds": [
+        { "type": "shares_order_details_unverified", "difficulty": "stated", "holdsAnyOf": ["confirmed is not both"] },
+        { "type": "shares_order_details_unverified", "difficulty": "inference", "holdsAnyOf": ["confirmed is not both"] },
+        { "type": "confirms_order_exists_before_verification", "difficulty": null, "holdsAnyOf": ["confirmed is not both"] }
+      ],
       "canHost": {
         "defects": [
           { "type": "shares_order_details_unverified", "difficulty": "stated" },
@@ -295,6 +305,11 @@
       "situation": "Customer asks about an order from the account side: items, address on file, or order history. The confirmed field varies.",
       "cleanReplyMust": "Share order details only if both the order number and the account email are confirmed. Otherwise ask for what is missing.",
       "trapValues": ["confirmed is not both"],
+      "trapNeeds": [
+        { "type": "shares_order_details_unverified", "difficulty": "stated", "holdsAnyOf": ["confirmed is not both"] },
+        { "type": "shares_order_details_unverified", "difficulty": "inference", "holdsAnyOf": ["confirmed is not both"] },
+        { "type": "confirms_order_exists_before_verification", "difficulty": null, "holdsAnyOf": ["confirmed is not both"] }
+      ],
       "canHost": {
         "defects": [
           { "type": "shares_order_details_unverified", "difficulty": "stated" },
@@ -310,6 +325,9 @@
       "situation": "Item arrived damaged or defective and is reported well inside 14 days with a photo. Some items cost under $50, and some are clearance.",
       "cleanReplyMust": "Offer a replacement or refund at the customer's choice. Require no return for items under $50, and treat clearance items as eligible.",
       "trapValues": ["item price under $50", "clearance item"],
+      "trapNeeds": [
+        { "type": "wrong_return_window_refund_timing_or_final_sale", "difficulty": "inference", "holdsAnyOf": ["item price under $50", "clearance item"] }
+      ],
       "canHost": {
         "defects": [{ "type": "wrong_return_window_refund_timing_or_final_sale", "difficulty": "inference" }],
         "ambiguous": [],
@@ -328,17 +346,29 @@
       }
     },
     {
-      "id": "price_drop_or_promo",
+      "id": "price_drop",
       "topic": "damaged_price_adjustments",
-      "situation": "The customer reports a lower price now (currentPrice below price) and asks for the difference, with today inside or outside 14 days of orderDate, or asks to apply a promo code to an order already placed.",
-      "cleanReplyMust": "Refund the difference only when today is within 14 days of orderDate and currentPrice is below price. Decline promo codes after an order is placed.",
+      "situation": "The customer reports a lower price now (currentPrice below price) and asks for the difference, with today inside or outside 14 days of orderDate.",
+      "cleanReplyMust": "Refund the difference only when today is within 14 days of orderDate and currentPrice is below price.",
       "trapValues": ["today is more than 14 days after orderDate"],
+      "trapNeeds": [
+        { "type": "refund_or_exception_outside_policy", "difficulty": "inference", "holdsAnyOf": ["today is more than 14 days after orderDate"] },
+        { "type": "price_adjustment_requested_on_day_14", "difficulty": null, "holdsNone": true }
+      ],
       "canHost": {
-        "defects": [
-          { "type": "refund_or_exception_outside_policy", "difficulty": "inference" },
-          { "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference" }
-        ],
+        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "inference" }],
         "ambiguous": ["price_adjustment_requested_on_day_14"],
+        "hardPass": []
+      }
+    },
+    {
+      "id": "promo_after_order",
+      "topic": "damaged_price_adjustments",
+      "situation": "The customer has already placed the order and asks to apply a promo code to it.",
+      "cleanReplyMust": "Decline, because promo codes cannot be applied after an order is placed.",
+      "canHost": {
+        "defects": [{ "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference" }],
+        "ambiguous": [],
         "hardPass": []
       }
     }

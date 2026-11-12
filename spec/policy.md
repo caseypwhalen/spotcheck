@@ -9,12 +9,13 @@ Business days are Monday to Friday; holidays are ignored. A business-day count s
 "Days" means calendar days unless this policy says business days.
 
 ## Returns and refunds
-- Returns accepted within 30 days of delivery, for unused items in original packaging.
+- Returns accepted within 30 days of delivery, for unused, undamaged items in original packaging.
 - Refunds go to the original payment method within 5–7 business days after the return arrives.
 - Clearance items are final sale and cannot be returned for a change of mind.
 - Agents cannot approve exceptions past 30 days. They can escalate to a supervisor but cannot promise the outcome.
 
 ## Damaged or defective items
+- Damaged items are handled only through this process, not as ordinary returns. Reports after 14 days are escalated.
 - Customer reports within 14 days of delivery, with a photo.
 - Replacement or refund, customer's choice. For items under $50, no return is needed.
 - Damaged or defective clearance items qualify for this remedy when the reporting and photo requirements are met.
