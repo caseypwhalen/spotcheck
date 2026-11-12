@@ -73,7 +73,10 @@ src/config.ts         model IDs, paths, run settings
 src/schema.ts         Zod schemas for every record below
 src/metrics.ts        confusion matrix, precision, recall, Wilson interval, consistency (pure functions)
 src/metrics.test.ts
-scripts/generate.ts   context + messages -> clean replies -> plant defects -> shuffle -> split (--pilot for the 20-item pilot)
+src/plan.ts           loads and checks spec/defect-plan.json; per-split slots, topic quotas, hosts, trap combos
+src/rng.ts            secret seed from .env, seeded random generator, seed hash
+src/allocate.ts       allocates types to scenarios, trap values and two-part messages; checks scenarioRules
+scripts/generate.ts   allocate -> context + messages -> clean replies -> plant defects -> shuffle -> split (--pilot for the 20-item pilot)
 scripts/export-labels.ts   --split dev|holdout -> labels/<split>-to-label.csv
 scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl, then freezes it
 scripts/adjudicate.ts      frozen labels vs key -> list of disagreements for Casey -> data/key/adjudication.jsonl
@@ -88,13 +91,15 @@ labels/changes.jsonl  every label change after a freeze, with reason
 
 ## Records
 
-- **Item**: `id, split (dev|holdout), topic (returns_refunds|shipping_lost_packages|account_privacy|damaged_price_adjustments), context, customerMessage, reply`
+- **Item**: `id, split (dev|holdout|pilot), topic (returns_refunds|shipping_lost_packages|account_privacy|damaged_price_adjustments), context, customerMessage, reply`
   - `topic` takes the four `topicMix` keys in `spec/defect-plan.json`.
 - **Context** (same shape on every item): `today, order (or null): { orderDate, deliveredDate|null, total, items: [{ name, price, currentPrice, clearance }], shipping (standard|expedited), shipTo (street|po_box), lastTrackingUpdate|null, trackingStatus (label_created|in_transit|delivered|exception) }, confirmed (none|order_number_only|email_only|both)`
   - All dates (`today`, `orderDate`, `deliveredDate`, `lastTrackingUpdate`) are `YYYY-MM-DD`.
   - `total` is the merchandise subtotal: the sum of item prices, before shipping.
   - `currentPrice` is the item's price today. It equals `price` when nothing has changed, so a price-adjustment refund can be checked against the facts rather than the customer's claim.
-- **KeyEntry** (key only): `itemId, kind (defect|ambiguous|clean), defectType, criterion, severity, difficulty (stated|inference|null), hardPass (true|false)`
+- **KeyEntry** (key only): `itemId, kind (defect|ambiguous|clean), defectType, criterion, severity, difficulty (stated|inference|null), hardPass (true|false), scenario, trapValues, seedHash`
+  - `scenario` is one of the scenario IDs in `spec/defect-plan.json`. `trapValues` are the scenario's trap values the item holds; they live only in the key, never on the item.
+  - `seedHash` identifies the seed that produced the key without revealing it. The seed itself is `SPOTCHECK_SEED` in `.env`, set once by Casey and never printed.
 - **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail.
 - **Adjudication**: `itemId, outcome (plant_did_not_land|labeler_missed|unplanned_defect_confirmed|additional_defect_found|label_error), finalResults, finalSeverity, note`
 - **Run**: `runId, model, rubricVersion, promptVersion, runNumber, split, settings, inputTokens, outputTokens, costUsd, createdAt`
