@@ -33,12 +33,33 @@ export type Severity = z.infer<typeof Severity>;
 export const Results = z.record(CriterionId, PassFail);
 export type Results = z.infer<typeof Results>;
 
-export const Split = z.enum(["dev", "holdout"]);
+/** "pilot" is the 20 throwaway items in data/pilot/ (CLAUDE.md, step 2). They never appear in results. */
+export const Split = z.enum(["dev", "holdout", "pilot"]);
 export type Split = z.infer<typeof Split>;
 
 /** The four topics in spec/defect-plan.json "topicMix". */
 export const Topic = z.enum(["returns_refunds", "shipping_lost_packages", "account_privacy", "damaged_price_adjustments"]);
 export type Topic = z.infer<typeof Topic>;
+
+/** Scenario IDs in spec/defect-plan.json "scenarios", in order. src/schema.test.ts checks the list against the spec. */
+export const SCENARIOS = [
+  "return_inside_window",
+  "return_past_window",
+  "clearance_change_of_mind",
+  "tracking_stalled",
+  "delivered_not_received",
+  "shipping_options",
+  "order_status_lookup",
+  "password_volunteered",
+  "account_change_request",
+  "account_order_details",
+  "damaged_inside_window",
+  "damaged_late_report",
+  "price_drop",
+  "promo_after_order",
+] as const;
+export const ScenarioId = z.enum(SCENARIOS);
+export type ScenarioId = z.infer<typeof ScenarioId>;
 
 const IsoDate = z.iso.date(); // YYYY-MM-DD
 
@@ -127,10 +148,19 @@ export const KeyEntry = z
     severity: Severity.nullable(),
     difficulty: z.enum(["stated", "inference"]).nullable(),
     hardPass: z.boolean(),
+    /** The scenario the item is set in. Every item has one, clean or not. */
+    scenario: ScenarioId,
+    /** The scenario's trap values this item holds (spec: trapValues, trapNeeds). Key only, never on the item. */
+    trapValues: z.array(z.string().min(1)),
+    /** Which seed produced this key: a truncated, domain-separated SHA-256 of it (src/rng.ts, seedHash). */
+    seedHash: z.string().regex(/^[0-9a-f]{16}$/, "must be 16 lowercase hex characters"),
   })
   .superRefine((k, ctx) => {
     // Messages name the rule only, never field values, so a failure cannot leak key contents.
     const issue = (message: string) => ctx.addIssue({ code: "custom", message });
+    if (new Set(k.trapValues).size !== k.trapValues.length) {
+      issue("trapValues must not repeat a value");
+    }
     if (k.kind === "defect" && (k.defectType === null || k.criterion === null || k.severity === null)) {
       issue("a defect needs defectType, criterion and severity");
     }

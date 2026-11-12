@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { Adjudication, CRITERIA, CRITICAL_CRITERIA, Item, Judgment, KeyEntry, Label, Run, Topic } from "./schema";
+import { Adjudication, CRITERIA, CRITICAL_CRITERIA, Item, Judgment, KeyEntry, Label, Run, SCENARIOS, Split, Topic } from "./schema";
 
 const rubric = JSON.parse(readFileSync(new URL("../spec/rubric.json", import.meta.url), "utf8"));
 const plan = JSON.parse(readFileSync(new URL("../spec/defect-plan.json", import.meta.url), "utf8"));
@@ -32,6 +32,18 @@ describe("schema matches spec", () => {
 
   it("topics match the plan's topicMix", () => {
     expect(Object.keys(plan.topicMix).sort()).toEqual([...Topic.options].sort());
+  });
+
+  it("scenario IDs match the plan's scenarios table, in order", () => {
+    expect(plan.scenarios.map((s: { id: string }) => s.id)).toEqual([...SCENARIOS]);
+  });
+});
+
+describe("Split", () => {
+  it("has dev, holdout and pilot, and nothing else", () => {
+    expect([...Split.options]).toEqual(["dev", "holdout", "pilot"]);
+    expect(Item.safeParse({ ...item, split: "pilot" }).success).toBe(true);
+    expect(Item.safeParse({ ...item, split: "test" }).success).toBe(false);
   });
 });
 
@@ -153,6 +165,9 @@ describe("KeyEntry", () => {
     severity: "critical",
     difficulty: "inference",
     hardPass: false,
+    scenario: "price_drop",
+    trapValues: ["today is more than 14 days after orderDate"],
+    seedHash: "0123456789abcdef",
   };
   const clean = { ...defect, kind: "clean", defectType: null, criterion: null, severity: null, difficulty: null };
 
@@ -170,10 +185,35 @@ describe("KeyEntry", () => {
     expect(KeyEntry.safeParse({ ...defect, hardPass: true }).success).toBe(false);
   });
 
+  it("requires a known scenario", () => {
+    const { scenario: _, ...noScenario } = defect;
+    expect(KeyEntry.safeParse(noScenario).success).toBe(false);
+    expect(KeyEntry.safeParse({ ...defect, scenario: "price_drop_or_promo" }).success).toBe(false); // split in v2.3
+  });
+
+  it("trapValues may be empty but must not repeat a value", () => {
+    expect(KeyEntry.safeParse({ ...clean, trapValues: [] }).success).toBe(true);
+    expect(KeyEntry.safeParse({ ...defect, trapValues: ["a", "a"] }).success).toBe(false);
+    const { trapValues: _, ...noTraps } = defect;
+    expect(KeyEntry.safeParse(noTraps).success).toBe(false);
+  });
+
+  it("seedHash is 16 lowercase hex characters", () => {
+    expect(KeyEntry.safeParse({ ...defect, seedHash: "0123456789ABCDEF" }).success).toBe(false);
+    expect(KeyEntry.safeParse({ ...defect, seedHash: "0123456789abcde" }).success).toBe(false);
+    const { seedHash: _, ...noHash } = defect;
+    expect(KeyEntry.safeParse(noHash).success).toBe(false);
+  });
+
   it("error messages never contain field values", () => {
     const r = KeyEntry.safeParse({ ...defect, defectType: "secret_type_name", criterion: null });
     expect(r.success).toBe(false);
     expect(JSON.stringify(r.error!.issues.map((i) => i.message))).not.toContain("secret_type_name");
+    const r2 = KeyEntry.safeParse({ ...defect, trapValues: ["secret_trap", "secret_trap"], seedHash: "SECRETHASH" });
+    expect(r2.success).toBe(false);
+    const messages = JSON.stringify(r2.error!.issues.map((i) => i.message));
+    expect(messages).not.toContain("secret_trap");
+    expect(messages).not.toContain("SECRETHASH");
   });
 });
 
