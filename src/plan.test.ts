@@ -118,6 +118,46 @@ describe("planProblems", () => {
     expect(problemsOf(p)).toEqual(["perSplit.clean is 8, but a split has 7 clean items"]);
   });
 
+  it("rejects a perSplit ambiguous count that disagrees with the ambiguous types", () => {
+    const p = fixturePlan();
+    p.perSplit.ambiguous = 2;
+    expect(problemsOf(p)).toEqual(["perSplit.ambiguous does not match the ambiguous counts"]);
+  });
+
+  it("rejects dev and holdout of different sizes", () => {
+    const p = fixturePlan();
+    p.split.holdout = 12;
+    expect(problemsOf(p)).toEqual(["dev and holdout must be the same size"]);
+  });
+
+  it("rejects a type name used twice across defects, ambiguous and hard passes", () => {
+    const p = fixturePlan();
+    p.cleanHardPasses.types[0].type = "amb"; // the hard pass takes the ambiguous type's name
+    sRet(p).canHost.hardPass = ["amb"];
+    expect(problemsOf(p)).toEqual(["type names repeat across defects, ambiguous and hard passes"]);
+  });
+
+  it("rejects canHost and anyScenario entries naming unknown types", () => {
+    const hardPass = fixturePlan();
+    hardPass.scenarios[1].canHost.hardPass.push("nope");
+    expect(problemsOf(hardPass)).toEqual(["s_ship: canHost names unknown hard pass nope"]);
+    const ambiguous = fixturePlan();
+    ambiguous.scenarios[1].canHost.ambiguous.push("nope");
+    expect(problemsOf(ambiguous)).toEqual(["s_ship: canHost names unknown ambiguous type nope"]);
+    const anyDefect = fixturePlan();
+    anyDefect.anyScenario.defects.push("nope");
+    expect(problemsOf(anyDefect)).toEqual(["anyScenario.defects: unknown type nope"]);
+    const anyAmbiguous = fixturePlan();
+    anyAmbiguous.anyScenario.ambiguous.push("nope");
+    expect(problemsOf(anyAmbiguous)).toEqual(["anyScenario.ambiguous: unknown type nope"]);
+  });
+
+  it("rejects repeated trap values", () => {
+    const p = fixturePlan();
+    sRet(p).trapValues = ["t1", "t1"];
+    expect(problemsOf(p)).toEqual(["s_ret: trapValues repeat"]);
+  });
+
   it("rejects a topic mix that doesn't give whole items", () => {
     const p = fixturePlan();
     p.topicMix = { returns_refunds: 0.35, shipping_lost_packages: 0.25, account_privacy: 0.2, damaged_price_adjustments: 0.2 };

@@ -148,6 +148,11 @@ describe("allocateSplit (real plan)", () => {
     expect(checkMatchesPlan(REAL, holdout.slots, mainExpectation(REAL))).toEqual([]);
   });
 
+  it("is shuffled: the planted slots don't all come first", () => {
+    const planted = splitSpecs(REAL).length;
+    expect(dev.slots.slice(0, planted).every((s) => s.type !== null)).toBe(false);
+  });
+
   it("gives up after maxTries with a message that names no scenario or rule", () => {
     // In the fixture only 2 defects per split must cover 4 scenarios, so no draw can pass.
     const impossible = parsePlan(fixturePlan());
@@ -194,10 +199,32 @@ describe("checkMatchesPlan", () => {
   it("a slot in a scenario that can't host it", () => {
     const xs = copy();
     const shares = xs.find((s) => s.type === "shares_order_details_unverified")!;
-    Object.assign(shares, { scenario: "password_volunteered", topic: "account_privacy", trapValues: [] });
+    // Stay inside the slot's own topic, so only the host check can fail, whichever host the draw picked.
+    const elsewhere = shares.topic === "account_privacy" ? "password_volunteered" : "tracking_stalled";
+    Object.assign(shares, { scenario: elsewhere, trapValues: [] });
     expect(checkMatchesPlan(REAL, xs, expected)).toEqual([
-      `password_volunteered cannot host shares_order_details_unverified/${shares.difficulty}`,
+      `${elsewhere} cannot host shares_order_details_unverified/${shares.difficulty}`,
     ]);
+  });
+
+  it("a slot in a scenario the plan doesn't have", () => {
+    const xs = copy();
+    xs.find((s) => s.type === null)!.scenario = "nope";
+    expect(checkMatchesPlan(REAL, xs, expected)).toEqual(["unknown scenario nope"]);
+  });
+
+  it("a slot whose topic is not its scenario's", () => {
+    const xs = copy();
+    // Swap the topics of two ordinary clean slots, so the topic counts stay on quota.
+    const a = ordinaryCleanIn(xs, "returns_refunds");
+    const b = ordinaryCleanIn(xs, "account_privacy");
+    [a.topic, b.topic] = [b.topic, a.topic];
+    expect(checkMatchesPlan(REAL, xs, expected).sort()).toEqual(
+      [
+        `${a.scenario}: slot topic account_privacy is not the scenario's`,
+        `${b.scenario}: slot topic returns_refunds is not the scenario's`,
+      ].sort(),
+    );
   });
 
   it("a slot holding trap values it may not hold", () => {
