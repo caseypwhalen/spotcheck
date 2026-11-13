@@ -1,5 +1,9 @@
 {
   "permissions": {
-    "deny": ["Read(./data/key/**)"]
+    "deny": [
+      "Read(./data/key/**)",
+      "Read(./.env)",
+      "Read(./.env.*)"
+    ]
   }
 }
