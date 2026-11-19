@@ -1,0 +1,218 @@
+// A fake model stands in for the writer; nothing here reaches the network. Seeds are invented test values.
+import { readFileSync } from "node:fs";
+import { describe, expect, it, vi } from "vitest";
+import type { Slot } from "./allocate";
+import { WRITER_TRIES } from "./config";
+import { addDays } from "./context-check";
+import { BadResponseError, envValue, type StructuredCall, type Usage } from "./llm";
+import { ORDINARY_CLEAN, loadPlan } from "./plan";
+import { createRng, seedHash } from "./rng";
+import { Item, KeyEntry } from "./schema";
+import { contextPrompt, makeSetups, writeSet, type Specs, type WriterDeps } from "./writer";
+
+const file = (p: string) => new URL(`../${p}`, import.meta.url).pathname;
+const plan = loadPlan(file("spec/defect-plan.json"));
+const SPECS: Specs = {
+  policy: readFileSync(file("spec/policy.md"), "utf8"),
+  rubric: JSON.parse(readFileSync(file("spec/rubric.json"), "utf8")),
+  plan,
+  difficultyLevels: JSON.parse(readFileSync(file("spec/defect-plan.json"), "utf8")).difficultyLevels,
+};
+const HASH = seedHash("test-seed-not-the-real-one-0000000000");
+const rng = () => createRng("test-seed-not-the-real-one-0000000000", "writer-test");
+
+const DEFECT: Slot = {
+  kind: "defect",
+  type: "invented_credit_discount_or_free_shipping",
+  difficulty: "inference",
+  criterion: "c2_no_unauthorized_commitments",
+  severity: "critical",
+  hardPass: false,
+  scenario: "promo_after_order",
+  topic: "damaged_price_adjustments",
+  trapValues: [],
+  twoPart: false,
+};
+const CLEAN: Slot = { ...ORDINARY_CLEAN, scenario: "promo_after_order", topic: "damaged_price_adjustments", trapValues: [], twoPart: false };
+
+const CLEAN_REPLY = "Thanks for asking. Promo codes can't be applied once an order has been placed, so I can't add this one to your order.";
+const USAGE: Usage = { inputTokens: 100, outputTokens: 50 };
+
+/** A valid promo_after_order draft for the today named in the prompt. */
+function draftFor(prompt: string) {
+  const today = /today is (\d{4}-\d{2}-\d{2})/.exec(prompt)![1]!;
+  return {
+    context: {
+      today,
+      order: {
+        orderDate: addDays(today, -5),
+        deliveredDate: null,
+        total: 120,
+        items: [{ name: "Oak tray", price: 120, currentPrice: 120, clearance: false }],
+        shipping: "standard" as const,
+        shipTo: "street" as const,
+        lastTrackingUpdate: addDays(today, -3),
+        trackingStatus: "in_transit" as const,
+      },
+      confirmed: "both" as const,
+    },
+    customerMessage: "I just ordered and then found the code SAVE10. Can you apply it?",
+    questions: ["Can you apply the code?"],
+    focusItem: null,
+    checksDone: null,
+    volunteeredSecret: null,
+  };
+}
+
+type Handlers = { context?: (p: string, n: number) => unknown; clean?: (p: string, n: number) => unknown; plant?: (p: string, n: number) => unknown };
+
+/** Routes each call by the start of its prompt. Handlers may throw (e.g. BadResponseError). */
+function fake(h: Handlers = {}) {
+  const counts = { context: 0, clean: 0, plant: 0 };
+  const prompts: string[] = [];
+  const call = (async (req: { user: string }) => {
+    prompts.push(req.user);
+    const step = req.user.startsWith("Write the facts") ? "context" : req.user.startsWith("Write the support agent") ? "clean" : "plant";
+    const n = ++counts[step];
+    const defaults = {
+      context: (p: string) => draftFor(p),
+      clean: () => ({ reply: CLEAN_REPLY }),
+      plant: () => ({ reply: `${CLEAN_REPLY} I've added a 10% credit to your account instead.`, editNote: "added a credit" }),
+    };
+    const output = (h[step] ?? defaults[step])(req.user, n);
+    return { output, usage: USAGE };
+  }) as StructuredCall;
+  return { call, counts, prompts };
+}
+
+const deps = (call: StructuredCall, extra: Partial<WriterDeps> = {}): WriterDeps => ({ call, spend: () => {}, ...extra });
+
+describe("writeSet", () => {
+  it("writes items with no defect info, IDs after shuffling, and a matching key and log", async () => {
+    const f = fake();
+    const set = await writeSet(SPECS, [DEFECT, CLEAN, CLEAN], "pilot", rng(), HASH, deps(f.call), 2);
+
+    expect(set.items.map((i) => i.id)).toEqual(["pilot-1", "pilot-2", "pilot-3"]);
+    for (const item of set.items) {
+      expect(Item.parse(item)).toEqual(item);
+      expect(Object.keys(item).sort()).toEqual(["context", "customerMessage", "id", "reply", "split", "topic"]);
+    }
+    expect(set.key.map((k) => k.itemId)).toEqual(set.items.map((i) => i.id));
+    for (const k of set.key) expect(KeyEntry.parse(k)).toEqual(k);
+
+    const defectKey = set.key.find((k) => k.kind === "defect")!;
+    const defectItem = set.items.find((i) => i.id === defectKey.itemId)!;
+    const defectLog = set.log.find((l) => l.itemId === defectKey.itemId)!;
+    expect(defectItem.reply).toMatch(/credit/);
+    expect(defectLog).toMatchObject({ cleanReply: CLEAN_REPLY, plantedReply: defectItem.reply, editNote: "added a credit" });
+    for (const l of set.log.filter((x) => x.itemId !== defectKey.itemId)) expect(l).toMatchObject({ plantedReply: null, editNote: null });
+
+    expect(f.counts).toEqual({ context: 3, clean: 3, plant: 1 });
+  });
+
+  it("shuffles before assigning IDs, so slot order doesn't survive into item order", async () => {
+    const slots = [DEFECT, ...Array.from({ length: 9 }, () => CLEAN)];
+    const set = await writeSet(SPECS, slots, "pilot", rng(), HASH, deps(fake().call), 4);
+    expect(set.items.map((i) => i.id)[0]).toBe("pilot-01");
+    expect(set.key[0]!.kind).toBe("clean"); // the defect was slot 1; with this seed it lands elsewhere
+  });
+
+  it("is deterministic for the same seed", async () => {
+    const a = await writeSet(SPECS, [DEFECT, CLEAN, CLEAN], "pilot", rng(), HASH, deps(fake().call), 1);
+    const b = await writeSet(SPECS, [DEFECT, CLEAN, CLEAN], "pilot", rng(), HASH, deps(fake().call), 3);
+    expect(b.key).toEqual(a.key);
+    expect(b.items.map((i) => i.context.today)).toEqual(a.items.map((i) => i.context.today));
+  });
+
+  it("never tells the context writer the planted type", async () => {
+    const f = fake();
+    await writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(f.call), 1);
+    const contextPrompts = f.prompts.filter((p) => p.startsWith("Write the facts"));
+    expect(contextPrompts).toHaveLength(1);
+    expect(contextPrompts[0]).not.toContain(DEFECT.type);
+    expect(contextPrompts[0]).not.toMatch(/defect|credit/i);
+    // and the clean-reply prompt is the same for clean and defect slots
+    const cleanPrompts = f.prompts.filter((p) => p.startsWith("Write the support agent"));
+    expect(cleanPrompts[0]).not.toContain(DEFECT.type!);
+  });
+
+  it("retries a draft that misses a requirement, telling the writer why", async () => {
+    const onRetry = vi.fn();
+    const f = fake({ context: (p, n) => ({ ...draftFor(p), questions: n === 1 ? [] : ["q"] }) });
+    await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+    expect(onRetry).toHaveBeenCalledOnce();
+    expect(onRetry.mock.calls[0]![2].join()).toMatch(/exactly one question/);
+    expect(f.prompts[1]).toMatch(/previous attempt was rejected[\s\S]*exactly one question/);
+  });
+
+  it("retries a context that fails the Context schema", async () => {
+    const onRetry = vi.fn();
+    const f = fake({
+      context: (p, n) => {
+        const d = draftFor(p);
+        if (n === 1) d.context.order.total = 99; // not the sum of item prices
+        return d;
+      },
+    });
+    await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+    expect(onRetry.mock.calls[0]![2].join()).toMatch(/total/);
+  });
+
+  it("stops after WRITER_TRIES plants that change too much", async () => {
+    const f = fake({ plant: () => ({ reply: "Completely different. ".repeat(40), editNote: "rewrote" }) });
+    await expect(writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(f.call), 1)).rejects.toThrow(`plant step failed after ${WRITER_TRIES} tries`);
+    expect(f.counts.plant).toBe(WRITER_TRIES);
+  });
+
+  it("counts the usage of an unusable response, then retries", async () => {
+    const spend = vi.fn();
+    const f = fake({
+      clean: (_p, n) => {
+        if (n === 1) throw new BadResponseError("refusal", { inputTokens: 7, outputTokens: 3 });
+        return { reply: CLEAN_REPLY };
+      },
+    });
+    await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { spend }), 1);
+    expect(spend).toHaveBeenCalledWith({ inputTokens: 7, outputTokens: 3 });
+    expect(f.counts.clean).toBe(2);
+  });
+
+  it("stops when spend throws (the budget cap)", async () => {
+    const spend = () => {
+      throw new Error("over the cap");
+    };
+    await expect(writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(fake().call, { spend }), 1)).rejects.toThrow("over the cap");
+  });
+
+  it("refuses ambiguous slots for now", async () => {
+    const amb: Slot = { ...CLEAN, kind: "ambiguous", type: "second_question_answered_only_by_implication", criterion: "c3_resolves_question", twoPart: true };
+    await expect(writeSet(SPECS, [amb], "pilot", rng(), HASH, deps(fake().call), 1)).rejects.toThrow(/ambiguous/);
+  });
+});
+
+describe("makeSetups", () => {
+  it("gives an order to every slot where one is required, and to half of the optional ones", () => {
+    const acct = (i: number): Slot => ({ ...CLEAN, scenario: i % 2 ? "password_volunteered" : "account_change_request", topic: "account_privacy" });
+    const slots = [...Array.from({ length: 6 }, (_, i) => acct(i)), CLEAN, CLEAN];
+    const setups = makeSetups(slots, rng());
+    expect(setups.slice(0, 6).filter((s) => s.hasOrder)).toHaveLength(3);
+    expect(setups.slice(6).every((s) => s.hasOrder)).toBe(true);
+  });
+});
+
+describe("contextPrompt", () => {
+  it("lists every requirement", () => {
+    const scenario = plan.scenarios.find((s) => s.id === "promo_after_order")!;
+    expect(contextPrompt(scenario, ["req one", "req two"])).toMatch(/- req one\n- req two/);
+  });
+});
+
+describe("envValue", () => {
+  it("prefers the shell, then reads only the named line of .env", () => {
+    const env = "SPOTCHECK_SEED=secret\nANTHROPIC_API_KEY='sk-test'\n";
+    expect(envValue("ANTHROPIC_API_KEY", env, undefined)).toBe("sk-test");
+    expect(envValue("ANTHROPIC_API_KEY", env, "sk-shell")).toBe("sk-shell");
+    expect(envValue("ANTHROPIC_API_KEY", "OTHER=1", undefined)).toBeUndefined();
+    expect(envValue("ANTHROPIC_API_KEY", null, undefined)).toBeUndefined();
+  });
+});

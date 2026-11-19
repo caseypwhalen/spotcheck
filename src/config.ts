@@ -3,12 +3,12 @@
 
 // ---------- models ----------
 //
-// PLACEHOLDERS. Verify every model ID and price against current provider docs
-// before the first run. Scripts that call a model must refuse to run while an
-// ID still starts with "VERIFY". Any script that reports cost must exit with an
-// error while a price is null. It must never report $0 in place of a missing price.
+// Anthropic IDs and prices checked against platform.claude.com (models overview and pricing
+// pages) on 2026-11-19. Judge C is still a placeholder. Scripts that call a model refuse to run
+// while an ID starts with "VERIFY" or a price is null (src/llm.ts, assertModelReady). They must
+// never report $0 in place of a missing price.
 
-type ModelConfig = {
+export type ModelConfig = {
   provider: "anthropic" | "moonshot";
   id: string;
   /** USD per million tokens. */
@@ -18,17 +18,32 @@ type ModelConfig = {
 
 export const MODELS = {
   /** Sonnet tier: generates context, messages and replies, and plants defects. */
-  writer: { provider: "anthropic", id: "VERIFY-sonnet-tier-id", inputUsdPerMTok: null, outputUsdPerMTok: null },
-  /** Judge A: Haiku tier. */
-  judgeA: { provider: "anthropic", id: "VERIFY-haiku-tier-id", inputUsdPerMTok: null, outputUsdPerMTok: null },
+  writer: { provider: "anthropic", id: "claude-sonnet-5-5", inputUsdPerMTok: 2, outputUsdPerMTok: 10 },
+  /** Judge A: Haiku tier. Price is for prompts up to 100K tokens; judge prompts are far below that. */
+  judgeA: { provider: "anthropic", id: "claude-haiku-5-5", inputUsdPerMTok: 0.1, outputUsdPerMTok: 0.5 },
   /** Judge B: Opus tier. */
-  judgeB: { provider: "anthropic", id: "VERIFY-opus-tier-id", inputUsdPerMTok: null, outputUsdPerMTok: null },
+  judgeB: { provider: "anthropic", id: "claude-opus-5-5", inputUsdPerMTok: 4, outputUsdPerMTok: 20 },
   /**
    * Judge C: Moonshot AI Kimi K3.1 Pro, via Moonshot's OpenAI-compatible API.
    * The ID is the one named in CLAUDE.md; verify it too. Added after A and B work end to end.
    */
   judgeC: { provider: "moonshot", id: "VERIFY-kimi-k3.1-pro", inputUsdPerMTok: null, outputUsdPerMTok: null },
 } satisfies Record<string, ModelConfig>;
+
+/**
+ * Writer call settings, recorded in data/pilot/meta.json. Effort is set explicitly (Sonnet 5.5's
+ * default is high). Bump WRITER_PROMPT_VERSION whenever a writer prompt in src/writer.ts changes.
+ */
+export const WRITER_SETTINGS = { max_tokens: 16000, effort: "high" } as const;
+export const WRITER_PROMPT_VERSION = "w1";
+/** Tries per writer step (bad JSON, failed context checks, a plant that changes too much) before generate.ts stops. */
+export const WRITER_TRIES = 3;
+/** Writer calls in flight at once. */
+export const WRITER_CONCURRENCY = 4;
+/** generate.ts stops once the writer has spent this much (override with --max-usd). */
+export const WRITER_MAX_USD = 10;
+/** today is drawn uniformly from this range (inclusive). */
+export const TODAY_RANGE = { from: "2026-02-02", to: "2026-10-30" } as const;
 
 export const MOONSHOT_BASE_URL = "https://api.moonshot.ai/v1";
 
@@ -95,6 +110,11 @@ export const PATHS = {
   adjudication: "data/key/adjudication.jsonl",
   /** Pilot items and key. Git-ignored; never part of results. */
   pilotDir: "data/pilot",
+  pilotItems: "data/pilot/items.jsonl",
+  pilotKey: "data/pilot/key.jsonl",
+  /** Clean reply, planted reply and the writer's edit note per item. Key material. */
+  pilotWriterLog: "data/pilot/writer-log.jsonl",
+  pilotMeta: "data/pilot/meta.json",
   labelsDir: "labels",
   labelChanges: "labels/changes.jsonl",
   runsDir: "runs",
