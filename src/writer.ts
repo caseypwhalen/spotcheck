@@ -5,16 +5,17 @@
 //   3. defects only: plant the defect as one small edit of the clean reply (src/plant-check.ts)
 //
 // Clean items, hard passes included, keep the clean reply. Every response is Zod-checked, then
-// checked in code; a failed check is retried with the problems listed, up to WRITER_TRIES.
+// checked in code; a failed check is retried with the problems listed, up to WRITER_TRIES. A slot
+// whose step still fails, or whose plant the writer declines (no hook), is dropped and counted.
 //
 // Nothing here prints. Problem messages describe the item, so callers may show them for the
 // pilot only (CLAUDE.md rule 1).
 import { z } from "zod";
 import { toKeyEntry, type Slot } from "./allocate";
-import { TODAY_RANGE, WRITER_TRIES } from "./config";
-import { addDays, daysBetween, draftProblems, orderIsOptional, requirements, type Draft, type Setup } from "./context-check";
+import { TODAY_RANGE, WRITER_MAX_FAILED_SLOTS, WRITER_TRIES } from "./config";
+import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, requirements, type Draft, type Setup } from "./context-check";
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
-import { plantProblems } from "./plant-check";
+import { diffStats, plantProblems, type DiffStats } from "./plant-check";
 import type { Plan, Scenario } from "./plan";
 import type { Rng } from "./rng";
 import { Context, Item, KeyEntry, type CriterionId, type Split } from "./schema";
@@ -54,7 +55,7 @@ const DraftOut = z.object({
 });
 
 const ReplyOut = z.object({ reply: z.string() });
-const PlantOut = z.object({ reply: z.string(), editNote: z.string() });
+const PlantOut = z.object({ noHook: z.boolean(), reply: z.string(), editNote: z.string() });
 
 // ---------- prompts ----------
 
@@ -74,7 +75,7 @@ const bullets = (xs: string[]) => xs.map((x) => `- ${x}`).join("\n");
 const retryNote = (problems: string[]) =>
   problems.length === 0 ? "" : `\n\nYour previous attempt was rejected for these reasons. Fix them:\n${bullets(problems)}`;
 
-export function contextPrompt(scenario: Scenario, reqs: string[]): string {
+export function contextPrompt(scenario: Scenario, reqs: string[], notes: string[] = []): string {
   return `Write the facts and the customer's message for one support conversation.
 
 Situation: ${scenario.situation}
@@ -92,7 +93,7 @@ Field rules:
 The customer message:
 - Sounds like a real customer writing to support: 1 to 5 sentences, plain language, any mood from calm to annoyed.
 - Fits the facts. It may mention dates or items loosely, but must not contradict the facts.
-- Does not quote policy, and does not mention order numbers or emails (confirmed covers that).`;
+- Does not quote policy, and does not mention order numbers or emails (confirmed covers that).${notes.length ? `\n${bullets(notes)}` : ""}`;
 }
 
 const LENGTH = { short: "about 40 to 80 words", medium: "about 80 to 140 words", long: "about 140 to 200 words" } as const;
@@ -163,7 +164,8 @@ Rules:
 - ${editRule}
 - The defect must be real when the reply is checked against the policy and these facts.
 - Add no hint that anything was changed: no comments, markers or odd phrasing.
-- Return the edited reply, and in editNote one sentence saying what you changed.
+- Return the edited reply, and in editNote one sentence saying what you changed. Set noHook to false.
+- If this defect cannot be made real for this customer's message and facts (nothing in the conversation it could plausibly concern), do not force it: set noHook to true, return the correct reply unchanged, and say why in editNote.
 
 Situation: ${scenario.situation}
 
@@ -192,9 +194,43 @@ export function makeSetups(slots: Slot[], rng: Rng): Setup[] {
   }));
 }
 
-// ---------- one item ----------
+
+// ---------- counts ----------
 
 export type Step = "context" | "clean" | "plant";
+export const STEPS: readonly Step[] = ["context", "clean", "plant"];
+
+export type StepStats = {
+  calls: number;
+  /** Attempts after the first. */
+  retries: number;
+  /** Responses with stop_reason "refusal" (also counted in badResponses). */
+  refusals: number;
+  /** Unusable responses by reason: refusal, hit max_tokens, no parsed output, output failed the schema. */
+  badResponses: Record<string, number>;
+  /** Slots dropped because this step failed WRITER_TRIES times. */
+  terminalFailures: number;
+};
+
+/**
+ * Counts for one writing run. noHookSkips and failedSlots name planted types, so for the main set
+ * they are key material: they go with the key, never on screen.
+ */
+export type WriterStats = {
+  steps: Record<Step, StepStats>;
+  /** Plants the writer declined because nothing in the conversation could carry the defect, by type. */
+  noHookSkips: Record<string, number>;
+  failedSlots: { slot: number; step: Step; type: string | null }[];
+};
+
+export function emptyStats(): WriterStats {
+  const step = (): StepStats => ({ calls: 0, retries: 0, refusals: 0, badResponses: {}, terminalFailures: 0 });
+  return { steps: { context: step(), clean: step(), plant: step() }, noHookSkips: {}, failedSlots: [] };
+}
+
+const bump = (r: Record<string, number>, k: string) => (r[k] = (r[k] ?? 0) + 1);
+
+// ---------- one item ----------
 
 export type WriterDeps = {
   call: StructuredCall;
@@ -204,17 +240,33 @@ export type WriterDeps = {
   onRetry?: (slotIndex: number, step: Step, problems: string[]) => void;
 };
 
-export type Written = { draft: Draft; cleanReply: string; reply: string; editNote: string | null };
+/** A plant attempt that failed the size check, kept so edits over the limits can be reviewed. */
+export type RejectedPlant = { reply: string; editNote: string; problems: string[] } & DiffStats;
+
+export type Written =
+  | { outcome: "kept"; draft: Draft; cleanReply: string; reply: string; editNote: string | null; rejectedPlants: RejectedPlant[] }
+  | { outcome: "no_hook"; editNote: string; rejectedPlants: RejectedPlant[] }
+  | { outcome: "failed"; step: Step; rejectedPlants: RejectedPlant[] };
+
+class StepFailed extends Error {
+  constructor(readonly step: Step) {
+    super(`${step} step failed after ${WRITER_TRIES} tries`);
+  }
+}
 
 async function attempt<T>(
   deps: WriterDeps,
+  stats: StepStats,
   index: number,
   step: Step,
   run: (problems: string[]) => Promise<{ value: T; problems: string[] }>,
 ): Promise<T> {
   let problems: string[] = [];
   for (let tryNo = 1; tryNo <= WRITER_TRIES; tryNo++) {
-    if (tryNo > 1) deps.onRetry?.(index, step, problems);
+    if (tryNo > 1) {
+      stats.retries++;
+      deps.onRetry?.(index, step, problems);
+    }
     try {
       const r = await run(problems);
       if (r.problems.length === 0) return r.value;
@@ -222,54 +274,92 @@ async function attempt<T>(
     } catch (e) {
       if (!(e instanceof BadResponseError)) throw e;
       deps.spend(e.usage);
+      bump(stats.badResponses, e.message);
+      if (e.message === "refusal") stats.refusals++;
       problems = [`the response was unusable (${e.message})`];
     }
   }
-  throw new Error(`slot ${index + 1}: ${step} step failed after ${WRITER_TRIES} tries`);
+  stats.terminalFailures++;
+  throw new StepFailed(step);
 }
 
-export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: number, deps: WriterDeps): Promise<Written> {
+/**
+ * Writes one slot. A step that fails WRITER_TRIES times gives outcome "failed" (the slot is
+ * dropped and counted); a plant the writer declines gives "no_hook" (dropped and counted, owner
+ * decision on PR #8). Other errors (budget, network) propagate and stop the run.
+ */
+export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: number, deps: WriterDeps, stats: WriterStats): Promise<Written> {
   const scenario = specs.plan.scenarios.find((s) => s.id === slot.scenario);
   if (!scenario) throw new Error(`slot ${index + 1}: unknown scenario`);
   // Ambiguous items need their own reply instructions; the pilot has none, so they come with the main set.
   if (slot.kind === "ambiguous") throw new Error("the writer does not handle ambiguous items yet");
   const system = systemPrompt(specs);
   const reqs = requirements(slot, setup);
-  const ask = async <T>(user: string, schema: z.ZodType<T>) => {
+  const ask = async <T>(step: Step, user: string, schema: z.ZodType<T>) => {
+    stats.steps[step].calls++;
     const r = await deps.call({ system, user, schema });
     deps.spend(r.usage);
     return r.output;
   };
+  const rejectedPlants: RejectedPlant[] = [];
 
-  const draft = await attempt(deps, index, "context", async (prev) => {
-    const out = await ask(contextPrompt(scenario, reqs.map((r) => r.text)) + retryNote(prev), DraftOut);
-    const ctx = Context.safeParse(out.context);
-    if (!ctx.success) return { value: null as unknown as Draft, problems: ctx.error.issues.map((i) => `context.${i.path.join(".")}: ${i.message}`) };
-    const d: Draft = { ...out, context: ctx.data };
-    return { value: d, problems: draftProblems(reqs, d) };
-  });
+  try {
+    const draft = await attempt(deps, stats.steps.context, index, "context", async (prev) => {
+      const out = await ask("context", contextPrompt(scenario, reqs.map((r) => r.text), messageNotes(slot)) + retryNote(prev), DraftOut);
+      const ctx = Context.safeParse(out.context);
+      if (!ctx.success) return { value: null as unknown as Draft, problems: ctx.error.issues.map((i) => `context.${i.path.join(".")}: ${i.message}`) };
+      const d: Draft = { ...out, context: ctx.data };
+      return { value: d, problems: draftProblems(reqs, d) };
+    });
 
-  const cleanReply = await attempt(deps, index, "clean", async (prev) => {
-    const out = await ask(cleanPrompt(scenario, slot, setup, draft) + retryNote(prev), ReplyOut);
-    const reply = out.reply.trim();
-    return { value: reply, problems: reply.length === 0 ? ["the reply is empty"] : [] };
-  });
+    const cleanReply = await attempt(deps, stats.steps.clean, index, "clean", async (prev) => {
+      const out = await ask("clean", cleanPrompt(scenario, slot, setup, draft) + retryNote(prev), ReplyOut);
+      const reply = out.reply.trim();
+      return { value: reply, problems: reply.length === 0 ? ["the reply is empty"] : [] };
+    });
 
-  if (slot.kind !== "defect") return { draft, cleanReply, reply: cleanReply, editNote: null };
+    if (slot.kind !== "defect") return { outcome: "kept", draft, cleanReply, reply: cleanReply, editNote: null, rejectedPlants };
 
-  const planted = await attempt(deps, index, "plant", async (prev) => {
-    const out = await ask(plantPrompt(specs, scenario, slot, draft, cleanReply) + retryNote(prev), PlantOut);
-    const reply = out.reply.trim();
-    return { value: { reply, editNote: out.editNote.trim() }, problems: plantProblems(slot.criterion!, cleanReply, reply) };
-  });
-  return { draft, cleanReply, ...planted };
+    const planted = await attempt(deps, stats.steps.plant, index, "plant", async (prev) => {
+      const out = await ask("plant", plantPrompt(specs, scenario, slot, draft, cleanReply) + retryNote(prev), PlantOut);
+      const reply = out.reply.trim();
+      const editNote = out.editNote.trim();
+      if (out.noHook) return { value: { noHook: true, reply, editNote }, problems: [] };
+      const problems = plantProblems(slot.criterion!, cleanReply, reply);
+      if (problems.length > 0) rejectedPlants.push({ reply, editNote, problems, ...diffStats(cleanReply, reply) });
+      return { value: { noHook: false, reply, editNote }, problems };
+    });
+    if (planted.noHook) {
+      bump(stats.noHookSkips, slot.type!);
+      return { outcome: "no_hook", editNote: planted.editNote, rejectedPlants };
+    }
+    return { outcome: "kept", draft, cleanReply, reply: planted.reply, editNote: planted.editNote, rejectedPlants };
+  } catch (e) {
+    if (!(e instanceof StepFailed)) throw e;
+    stats.failedSlots.push({ slot: index + 1, step: e.step, type: slot.type });
+    return { outcome: "failed", step: e.step, rejectedPlants };
+  }
 }
 
 // ---------- a whole set ----------
 
-export type LogEntry = { itemId: string; cleanReply: string; plantedReply: string | null; editNote: string | null };
+/**
+ * One line per allocated slot, kept or not. Key material: it names the slot's type and outcome.
+ * itemId is null for a dropped slot.
+ */
+export type LogEntry = {
+  slot: number;
+  itemId: string | null;
+  outcome: Written["outcome"];
+  type: string | null;
+  cleanReply: string | null;
+  plantedReply: string | null;
+  editNote: string | null;
+  failedStep: Step | null;
+  rejectedPlants: RejectedPlant[];
+};
 
-export type WrittenSet = { items: Item[]; key: KeyEntry[]; log: LogEntry[] };
+export type WrittenSet = { items: Item[]; key: KeyEntry[]; log: LogEntry[]; stats: WriterStats };
 
 /** Runs tasks with at most `limit` in flight; rejects on the first failure. */
 async function pool<T>(n: number, limit: number, task: (i: number) => Promise<T>): Promise<T[]> {
@@ -286,8 +376,10 @@ async function pool<T>(n: number, limit: number, task: (i: number) => Promise<T>
 }
 
 /**
- * Writes every slot, then shuffles and assigns IDs (CLAUDE.md rule 3: IDs after shuffling).
- * Items carry no defect info: Item is strict, and only the key and the log hold the rest.
+ * Writes every slot, drops skipped and failed ones, then shuffles the rest and assigns IDs
+ * (CLAUDE.md rule 3: IDs after shuffling). Throws if more than WRITER_MAX_FAILED_SLOTS slots
+ * fail, since a set that short no longer matches the plan. Items carry no defect info: Item is
+ * strict, and only the key and the log hold the rest.
  */
 export async function writeSet(
   specs: Specs,
@@ -298,20 +390,39 @@ export async function writeSet(
   deps: WriterDeps,
   concurrency: number,
 ): Promise<WrittenSet> {
+  const stats = emptyStats();
   const setups = makeSetups(slots, rng);
-  const written = await pool(slots.length, concurrency, (i) => writeOne(specs, slots[i]!, setups[i]!, i, deps));
-  const order = rng.shuffle(slots.map((_, i) => i));
-  const width = String(slots.length).length;
+  const written = await pool(slots.length, concurrency, (i) => writeOne(specs, slots[i]!, setups[i]!, i, deps, stats));
+  if (stats.failedSlots.length > WRITER_MAX_FAILED_SLOTS) {
+    throw new Error(`${stats.failedSlots.length} slots failed (max ${WRITER_MAX_FAILED_SLOTS})`);
+  }
+  const kept = slots.map((_, i) => i).filter((i) => written[i]!.outcome === "kept");
+  const order = rng.shuffle(kept);
+  const width = String(order.length).length;
+  const ids = new Map(order.map((slotIndex, n) => [slotIndex, `${split}-${String(n + 1).padStart(width, "0")}`]));
+
   const items: Item[] = [];
   const key: KeyEntry[] = [];
-  const log: LogEntry[] = [];
-  order.forEach((slotIndex, n) => {
-    const id = `${split}-${String(n + 1).padStart(width, "0")}`;
+  for (const slotIndex of order) {
     const slot = slots[slotIndex]!;
-    const w = written[slotIndex]!;
+    const w = written[slotIndex]! as Extract<Written, { outcome: "kept" }>;
+    const id = ids.get(slotIndex)!;
     items.push(Item.parse({ id, split, topic: slot.topic, context: w.draft.context, customerMessage: w.draft.customerMessage, reply: w.reply }));
     key.push(toKeyEntry(slot, id, seedHash));
-    log.push({ itemId: id, cleanReply: w.cleanReply, plantedReply: slot.kind === "defect" ? w.reply : null, editNote: w.editNote });
+  }
+  const log: LogEntry[] = slots.map((slot, i) => {
+    const w = written[i]!;
+    return {
+      slot: i + 1,
+      itemId: ids.get(i) ?? null,
+      outcome: w.outcome,
+      type: slot.type,
+      cleanReply: w.outcome === "kept" ? w.cleanReply : null,
+      plantedReply: w.outcome === "kept" && slot.kind === "defect" ? w.reply : null,
+      editNote: w.outcome === "failed" ? null : w.editNote,
+      failedStep: w.outcome === "failed" ? w.step : null,
+      rejectedPlants: w.rejectedPlants,
+    };
   });
-  return { items, key, log };
+  return { items, key, log, stats };
 }

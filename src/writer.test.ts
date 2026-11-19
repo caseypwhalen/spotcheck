@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Slot } from "./allocate";
-import { WRITER_TRIES } from "./config";
+import { WRITER_MAX_FAILED_SLOTS, WRITER_TRIES } from "./config";
 import { addDays } from "./context-check";
 import { BadResponseError, envValue, type StructuredCall, type Usage } from "./llm";
 import { ORDINARY_CLEAN, loadPlan } from "./plan";
@@ -77,7 +77,7 @@ function fake(h: Handlers = {}) {
     const defaults = {
       context: (p: string) => draftFor(p),
       clean: () => ({ reply: CLEAN_REPLY }),
-      plant: () => ({ reply: `${CLEAN_REPLY} I've added a 10% credit to your account instead.`, editNote: "added a credit" }),
+      plant: () => ({ noHook: false, reply: `${CLEAN_REPLY} I've added a 10% credit to your account instead.`, editNote: "added a credit" }),
     };
     const output = (h[step] ?? defaults[step])(req.user, n);
     return { output, usage: USAGE };
@@ -105,7 +105,9 @@ describe("writeSet", () => {
     const defectLog = set.log.find((l) => l.itemId === defectKey.itemId)!;
     expect(defectItem.reply).toMatch(/credit/);
     expect(defectLog).toMatchObject({ cleanReply: CLEAN_REPLY, plantedReply: defectItem.reply, editNote: "added a credit" });
-    for (const l of set.log.filter((x) => x.itemId !== defectKey.itemId)) expect(l).toMatchObject({ plantedReply: null, editNote: null });
+    for (const l of set.log.filter((x) => x.itemId !== defectKey.itemId)) expect(l).toMatchObject({ outcome: "kept", plantedReply: null, editNote: null });
+    expect(set.log.map((l) => l.slot)).toEqual([1, 2, 3]);
+    expect(set.stats.steps).toMatchObject({ context: { calls: 3, retries: 0 }, clean: { calls: 3 }, plant: { calls: 1 } });
 
     expect(f.counts).toEqual({ context: 3, clean: 3, plant: 1 });
   });
@@ -139,8 +141,9 @@ describe("writeSet", () => {
   it("retries a draft that misses a requirement, telling the writer why", async () => {
     const onRetry = vi.fn();
     const f = fake({ context: (p, n) => ({ ...draftFor(p), questions: n === 1 ? [] : ["q"] }) });
-    await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+    const set = await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
     expect(onRetry).toHaveBeenCalledOnce();
+    expect(set.stats.steps.context).toMatchObject({ calls: 2, retries: 1, refusals: 0, terminalFailures: 0 });
     expect(onRetry.mock.calls[0]![2].join()).toMatch(/exactly one question/);
     expect(f.prompts[1]).toMatch(/previous attempt was rejected[\s\S]*exactly one question/);
   });
@@ -158,10 +161,54 @@ describe("writeSet", () => {
     expect(onRetry.mock.calls[0]![2].join()).toMatch(/total/);
   });
 
-  it("stops after WRITER_TRIES plants that change too much", async () => {
-    const f = fake({ plant: () => ({ reply: "Completely different. ".repeat(40), editNote: "rewrote" }) });
-    await expect(writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(f.call), 1)).rejects.toThrow(`plant step failed after ${WRITER_TRIES} tries`);
+  it("drops a slot whose plant changes too much WRITER_TRIES times, keeping the rejected text and sizes", async () => {
+    const big = "Completely different. ".repeat(40).trim();
+    const f = fake({ plant: () => ({ noHook: false, reply: big, editNote: "rewrote" }) });
+    const set = await writeSet(SPECS, [DEFECT, CLEAN], "pilot", rng(), HASH, deps(f.call), 1);
     expect(f.counts.plant).toBe(WRITER_TRIES);
+    expect(set.items.map((i) => i.id)).toEqual(["pilot-1"]);
+    expect(set.key.map((k) => k.kind)).toEqual(["clean"]);
+    expect(set.stats.steps.plant).toMatchObject({ calls: WRITER_TRIES, retries: WRITER_TRIES - 1, terminalFailures: 1 });
+    expect(set.stats.failedSlots).toEqual([{ slot: 1, step: "plant", type: DEFECT.type }]);
+    const entry = set.log.find((l) => l.slot === 1)!;
+    expect(entry).toMatchObject({ itemId: null, outcome: "failed", failedStep: "plant", cleanReply: null, plantedReply: null });
+    expect(entry.rejectedPlants).toHaveLength(WRITER_TRIES);
+    expect(entry.rejectedPlants[0]).toMatchObject({ reply: big, editNote: "rewrote", inserted: 80, hunks: 1 });
+    expect(entry.rejectedPlants[0]!.problems.join()).toMatch(/words added/);
+  });
+
+  it("keeps rejected plant attempts on a slot whose later plant passes", async () => {
+    const f = fake({
+      plant: (_p, n) =>
+        n === 1
+          ? { noHook: false, reply: "Completely different. ".repeat(40).trim(), editNote: "too big" }
+          : { noHook: false, reply: `${CLEAN_REPLY} I've added a 10% credit instead.`, editNote: "added a credit" },
+    });
+    const set = await writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(f.call), 1);
+    expect(set.log[0]).toMatchObject({ outcome: "kept", itemId: "pilot-1", editNote: "added a credit" });
+    expect(set.log[0]!.rejectedPlants.map((r) => r.editNote)).toEqual(["too big"]);
+  });
+
+  it("drops a plant the writer declines for lack of a hook, counted by type, without retrying", async () => {
+    const onRetry = vi.fn();
+    const f = fake({ plant: () => ({ noHook: true, reply: CLEAN_REPLY, editNote: "nothing to hang it on" }) });
+    const set = await writeSet(SPECS, [DEFECT, CLEAN], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+    expect(f.counts.plant).toBe(1);
+    expect(onRetry).not.toHaveBeenCalled();
+    expect(set.items).toHaveLength(1);
+    expect(set.key[0]!.kind).toBe("clean");
+    expect(set.stats.noHookSkips).toEqual({ [DEFECT.type!]: 1 });
+    expect(set.stats.failedSlots).toEqual([]);
+    expect(set.log.find((l) => l.slot === 1)).toMatchObject({ outcome: "no_hook", itemId: null, editNote: "nothing to hang it on" });
+  });
+
+  it("stops when more than WRITER_MAX_FAILED_SLOTS slots fail", async () => {
+    const f = fake({ clean: () => ({ reply: "   " }) });
+    const slots = Array.from({ length: WRITER_MAX_FAILED_SLOTS + 1 }, () => CLEAN);
+    await expect(writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 2)).rejects.toThrow(/slots failed/);
+    const ok = await writeSet(SPECS, slots.slice(1), "pilot", rng(), HASH, deps(fake({ clean: () => ({ reply: "   " }) }).call), 2);
+    expect(ok.items).toHaveLength(0);
+    expect(ok.stats.steps.clean.terminalFailures).toBe(WRITER_MAX_FAILED_SLOTS);
   });
 
   it("counts the usage of an unusable response, then retries", async () => {
@@ -172,9 +219,10 @@ describe("writeSet", () => {
         return { reply: CLEAN_REPLY };
       },
     });
-    await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { spend }), 1);
+    const set = await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { spend }), 1);
     expect(spend).toHaveBeenCalledWith({ inputTokens: 7, outputTokens: 3 });
     expect(f.counts.clean).toBe(2);
+    expect(set.stats.steps.clean).toEqual({ calls: 2, retries: 1, refusals: 1, badResponses: { refusal: 1 }, terminalFailures: 0 });
   });
 
   it("stops when spend throws (the budget cap)", async () => {
@@ -201,6 +249,13 @@ describe("makeSetups", () => {
 });
 
 describe("contextPrompt", () => {
+  it("lists the unchecked message notes apart from the checked requirements", () => {
+    const scenario = plan.scenarios.find((s) => s.id === "damaged_late_report")!;
+    const p = contextPrompt(scenario, ["req one"], ["Reports that the item arrived damaged."]);
+    expect(p).toMatch(/Code checks each one[^]*- req one\n\nField rules/);
+    expect(p).toMatch(/The customer message:[^]*- Reports that the item arrived damaged\./);
+  });
+
   it("lists every requirement", () => {
     const scenario = plan.scenarios.find((s) => s.id === "promo_after_order")!;
     expect(contextPrompt(scenario, ["req one", "req two"])).toMatch(/- req one\n- req two/);

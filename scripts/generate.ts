@@ -35,11 +35,11 @@ import {
   WRITER_PROMPT_VERSION,
   WRITER_SETTINGS,
 } from "../src/config";
-import { requirements } from "../src/context-check";
 import { anthropicCall, assertModelReady, costUsd, envValue, type Usage } from "../src/llm";
 import { loadPlan, type Plan } from "../src/plan";
 import { SEED_VAR, createRng, parseSeed, seedHash } from "../src/rng";
-import { contextPrompt, makeSetups, systemPrompt, writeSet, type Rubric, type Specs } from "../src/writer";
+import { STEPS, contextPrompt, makeSetups, systemPrompt, writeSet, type Rubric, type Specs, type WriterStats } from "../src/writer";
+import { messageNotes, requirements } from "../src/context-check";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const path = (p: string) => resolve(ROOT, p);
@@ -107,7 +107,7 @@ async function main(argv: string[]): Promise<void> {
     const setup = makeSetups(slots, writerRng())[0]!;
     const scenario = plan.scenarios.find((s) => s.id === slots[0]!.scenario)!;
     console.log("\n--- system prompt ---\n" + systemPrompt(specs));
-    console.log("\n--- context prompt, slot 1 ---\n" + contextPrompt(scenario, requirements(slots[0]!, setup).map((r) => r.text)));
+    console.log("\n--- context prompt, slot 1 ---\n" + contextPrompt(scenario, requirements(slots[0]!, setup).map((r) => r.text), messageNotes(slots[0]!)));
     console.log("\nDry run: no model calls, nothing written.");
     return;
   }
@@ -155,12 +155,30 @@ async function main(argv: string[]): Promise<void> {
     planVersion: plan.version,
     rubricVersion: (JSON.parse(readFileSync(path(PATHS.rubric), "utf8")) as { version: string }).version,
     seedHash: hash,
+    slots: slots.length,
+    items: set.items.length,
+    // Per-step calls, retries, refusals, unusable responses and terminal failures, plus no-hook skips
+    // and failed slots by type. Fine for the pilot; for the main set this names types, so it goes with the key.
+    writerStats: set.stats,
     ...total,
     costUsd: Number(spent().toFixed(4)),
     createdAt: new Date().toISOString(),
   };
   writeFileSync(path(PATHS.pilotMeta), JSON.stringify(meta, null, 2) + "\n", { flag: "wx" });
-  console.log(`Wrote ${set.items.length} items to ${PATHS.pilotDir}/ (${total.inputTokens} in, ${total.outputTokens} out tokens, $${spent().toFixed(2)}).`);
+  console.log(`Wrote ${set.items.length} of ${slots.length} items to ${PATHS.pilotDir}/ (${total.inputTokens} in, ${total.outputTokens} out tokens, $${spent().toFixed(2)}).`);
+  printStats(set.stats);
+}
+
+/** Pilot only: the counts name planted types. */
+function printStats(stats: WriterStats): void {
+  for (const step of STEPS) {
+    const s = stats.steps[step];
+    const bad = Object.entries(s.badResponses).map(([k, n]) => `${k} ${n}`).join(", ") || "none";
+    console.log(`  ${step}: ${s.calls} calls, ${s.retries} retries, ${s.refusals} refusals, ${s.terminalFailures} terminal failures; unusable: ${bad}`);
+  }
+  const skips = Object.entries(stats.noHookSkips).map(([k, n]) => `${k} ${n}`).join(", ");
+  console.log(`  no-hook skips: ${skips || "none"}`);
+  for (const f of stats.failedSlots) console.log(`  dropped: slot ${f.slot} (${f.type ?? "clean"}) failed at ${f.step}`);
 }
 
 function loadSpecs(plan: Plan): Specs {
