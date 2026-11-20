@@ -9,6 +9,9 @@ import {
   judgeSystemPrompt,
   judgeUserPrompt,
   makeRunId,
+  promptDigest,
+  digestOf,
+  userPromptTemplate,
   emptyJudgeStats,
   type JudgeOut,
   type RunConfig,
@@ -139,12 +142,12 @@ describe("prompts", () => {
 });
 
 describe("makeRunId", () => {
-  const cfg: RunConfig = { model: "m", rubricVersion: "2.1", promptVersion: "j1", settings: { max_tokens: 1, effort: "medium" }, split: "pilot" };
+  const cfg: RunConfig = { model: "m", rubricVersion: "2.1", promptVersion: "j1", settings: { max_tokens: 1, effort: "medium", promptDigest: "d1" }, split: "pilot" };
 
   it("is readable and stable, whatever the settings' key order", () => {
     const id = makeRunId("judgeA", cfg);
     expect(id).toMatch(/^pilot-judgeA-j1-[0-9a-f]{8}$/);
-    expect(makeRunId("judgeA", { ...cfg, settings: { effort: "medium", max_tokens: 1 } })).toBe(id);
+    expect(makeRunId("judgeA", { ...cfg, settings: { promptDigest: "d1", effort: "medium", max_tokens: 1 } })).toBe(id);
   });
 
   it("changes when any part of the configuration changes (rule 8)", () => {
@@ -154,9 +157,34 @@ describe("makeRunId", () => {
       { ...cfg, rubricVersion: "2.2" },
       { ...cfg, promptVersion: "j2" },
       { ...cfg, settings: { ...cfg.settings, effort: "high" } },
+      { ...cfg, settings: { ...cfg.settings, promptDigest: "d2" } },
       { ...cfg, split: "dev" },
     ];
     for (const v of variants) expect(makeRunId("judgeA", v)).not.toBe(id);
+  });
+});
+
+describe("promptDigest", () => {
+  const system = judgeSystemPrompt("POLICY", "{}");
+
+  it("is 12 hex characters and stable", () => {
+    expect(promptDigest(system)).toMatch(/^[0-9a-f]{12}$/);
+    expect(promptDigest(system)).toBe(promptDigest(judgeSystemPrompt("POLICY", "{}")));
+  });
+
+  it("changes when the policy or the rubric text changes, even by one character", () => {
+    const d = promptDigest(system);
+    expect(promptDigest(judgeSystemPrompt("POLICY.", "{}"))).not.toBe(d);
+    expect(promptDigest(judgeSystemPrompt("POLICY", "{ }"))).not.toBe(d);
+  });
+
+  it("covers the user prompt's fixed wording too, with placeholders for the item", () => {
+    const t = userPromptTemplate();
+    expect(t).toContain("{{reply}}");
+    expect(t).toContain("{{customerMessage}}");
+    expect(t).toContain("For each of the five rubric criteria");
+    expect(promptDigest(system)).toBe(digestOf(system, t));
+    expect(digestOf(system, t.replace("exactly one quote", "one quote"))).not.toBe(promptDigest(system));
   });
 });
 

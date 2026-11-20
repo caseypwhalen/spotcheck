@@ -2,7 +2,7 @@
 import type Anthropic from "@anthropic-ai/sdk";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
-import { MODELS, type ModelConfig } from "./config";
+import { MODELS, THINKING, type ModelConfig } from "./config";
 import { BadResponseError, anthropicCall, assertModelReady, costUsd } from "./llm";
 
 const Out = z.object({ reply: z.string() });
@@ -37,6 +37,8 @@ describe("anthropicCall", () => {
     expect(r).toEqual({ output: { reply: "hi" }, usage: { inputTokens: 108, outputTokens: 40 } });
     expect(requests[0]).toMatchObject({ model: MODELS.writer.id, max_tokens: 1000, thinking: { type: "adaptive" }, output_config: { effort: "high" } });
     expect(requests[0]).not.toHaveProperty("temperature");
+    // What the scripts record as settings.thinking is exactly what was sent.
+    expect(requests[0]!.thinking).toEqual(THINKING);
   });
 
   it.each([

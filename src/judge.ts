@@ -117,12 +117,35 @@ export function checkJudgeOut(out: JudgeOut, item: Pick<Item, "customerMessage" 
 
 // ---------- run identity ----------
 
+/**
+ * A digest of the exact prompt text: the system prompt (policy and rubric word for word) and the
+ * user prompt's fixed wording, with the item's content replaced by placeholders. Editing the
+ * policy, the rubric or any instruction changes it, so a new runId no longer depends on someone
+ * remembering to bump JUDGE_PROMPT_VERSION (CLAUDE.md rule 8).
+ */
+export function promptDigest(system: string): string {
+  return digestOf(system, userPromptTemplate());
+}
+
+/** The user prompt with placeholders in place of the item's content. */
+export function userPromptTemplate(): string {
+  return judgeUserPrompt({
+    context: "{{context}}" as unknown as Item["context"],
+    customerMessage: "{{customerMessage}}",
+    reply: "{{reply}}",
+  });
+}
+
+export function digestOf(system: string, template: string): string {
+  return createHash("sha256").update(JSON.stringify([system, template])).digest("hex").slice(0, 12);
+}
+
 export type RunConfig = {
   model: string;
   rubricVersion: string;
   promptVersion: string;
-  /** Exactly as recorded in the Run record. */
-  settings: Record<string, unknown>;
+  /** Exactly as recorded in the Run record, including promptDigest. */
+  settings: Record<string, unknown> & { promptDigest: string };
   split: Split;
 };
 

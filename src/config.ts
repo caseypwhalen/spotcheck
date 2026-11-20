@@ -70,6 +70,12 @@ export const JUDGE_CONCURRENCY = 4;
 /** judge.ts stops once a run family has spent this much (override with --max-usd). */
 export const JUDGE_MAX_USD = 10;
 
+/**
+ * Thinking mode for every Anthropic call. src/llm.ts sends exactly this, and the scripts record
+ * exactly this in run settings, so what is recorded is what was sent.
+ */
+export const THINKING = { type: "adaptive" } as const;
+
 export const MOONSHOT_BASE_URL = "https://api.moonshot.ai/v1";
 
 // ---------- run settings ----------
