@@ -9,6 +9,7 @@
   },
   "scripts": {
     "generate": "tsx scripts/generate.ts",
+    "judge": "tsx scripts/judge.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
   },

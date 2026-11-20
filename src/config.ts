@@ -51,6 +51,25 @@ export const WRITER_MAX_USD = 10;
 /** today is drawn uniformly from this range (inclusive). */
 export const TODAY_RANGE = { from: "2026-02-02", to: "2026-10-30" } as const;
 
+/**
+ * Judge call settings, recorded in each Run record. Effort is set explicitly: Haiku 5.5 and Opus 5.5
+ * default to medium, and the run must not depend on a provider default. Changing anything here,
+ * the model, the rubric version or JUDGE_PROMPT_VERSION gives a new runId (CLAUDE.md rule 8).
+ */
+export const JUDGES = {
+  A: { name: "judgeA", model: MODELS.judgeA, settings: { max_tokens: 16000, effort: "medium" } },
+  B: { name: "judgeB", model: MODELS.judgeB, settings: { max_tokens: 16000, effort: "medium" } },
+} as const;
+export type JudgeKey = keyof typeof JUDGES;
+/** Bump whenever the judge prompt in src/judge.ts changes. */
+export const JUDGE_PROMPT_VERSION = "j1";
+/** Tries per item per run: the first, plus one retry (CLAUDE.md rule 6). Then the judgment is status "error". */
+export const JUDGE_TRIES = 2;
+/** Judge calls in flight at once. The spend cap is checked per response, so it can overshoot by the calls in flight. */
+export const JUDGE_CONCURRENCY = 4;
+/** judge.ts stops once a run family has spent this much (override with --max-usd). */
+export const JUDGE_MAX_USD = 10;
+
 export const MOONSHOT_BASE_URL = "https://api.moonshot.ai/v1";
 
 // ---------- run settings ----------
