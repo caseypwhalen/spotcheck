@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Slot } from "./allocate";
-import { WRITER_MAX_FAILED_SLOTS, WRITER_TRIES } from "./config";
+import { WRITER_MAX_DROPPED_SLOTS, WRITER_TRIES } from "./config";
 import { addDays } from "./context-check";
 import { BadResponseError, envValue, type StructuredCall, type Usage } from "./llm";
 import { ORDINARY_CLEAN, loadPlan } from "./plan";
@@ -202,13 +202,53 @@ describe("writeSet", () => {
     expect(set.log.find((l) => l.slot === 1)).toMatchObject({ outcome: "no_hook", itemId: null, editNote: "nothing to hang it on" });
   });
 
-  it("stops when more than WRITER_MAX_FAILED_SLOTS slots fail", async () => {
+  it("stops when more than WRITER_MAX_DROPPED_SLOTS slots fail", async () => {
     const f = fake({ clean: () => ({ reply: "   " }) });
-    const slots = Array.from({ length: WRITER_MAX_FAILED_SLOTS + 1 }, () => CLEAN);
-    await expect(writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 2)).rejects.toThrow(/slots failed/);
+    const slots = Array.from({ length: WRITER_MAX_DROPPED_SLOTS + 1 }, () => CLEAN);
+    await expect(writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 2)).rejects.toThrow(/4 slots dropped \(max 3\): 4 failed, 0 no hook/);
     const ok = await writeSet(SPECS, slots.slice(1), "pilot", rng(), HASH, deps(fake({ clean: () => ({ reply: "   " }) }).call), 2);
     expect(ok.items).toHaveLength(0);
-    expect(ok.stats.steps.clean.terminalFailures).toBe(WRITER_MAX_FAILED_SLOTS);
+    expect(ok.stats.steps.clean.terminalFailures).toBe(WRITER_MAX_DROPPED_SLOTS);
+  });
+
+  /**
+   * Plant outcomes per defect slot, in slot order (run with concurrency 1): "fail" changes too much
+   * WRITER_TRIES times, "skip" declines with no hook, "ok" plants a small edit.
+   */
+  function plantScript(plan: ("fail" | "skip" | "ok")[]) {
+    let slot = 0;
+    let tries = 0;
+    return fake({
+      plant: () => {
+        const kind = plan[slot]!;
+        tries++;
+        if (kind !== "fail" || tries === WRITER_TRIES) [slot, tries] = [slot + 1, 0];
+        if (kind === "fail") return { noHook: false, reply: "Completely different. ".repeat(40).trim(), editNote: "rewrote" };
+        if (kind === "skip") return { noHook: true, reply: CLEAN_REPLY, editNote: "nothing to hang it on" };
+        return { noHook: false, reply: `${CLEAN_REPLY} I've added a 10% credit instead.`, editNote: "added a credit" };
+      },
+    });
+  }
+
+  it("counts no-hook skips and failures together toward WRITER_MAX_DROPPED_SLOTS", async () => {
+    const f = plantScript(["fail", "fail", "skip", "skip"]);
+    const slots = Array.from({ length: 4 }, () => DEFECT);
+    await expect(writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 1)).rejects.toThrow("4 slots dropped (max 3): 2 failed, 2 no hook");
+  });
+
+  it.each([
+    ["fail", "fail", "fail"],
+    ["fail", "fail", "skip"],
+    ["fail", "skip", "skip"],
+    ["skip", "skip", "skip"],
+  ] as const)("finishes with 17 of 20 items after three drops (%s, %s, %s), counting each cause apart", async (...drops) => {
+    const f = plantScript([...drops, ...Array<"ok">(17).fill("ok")]);
+    const slots = Array.from({ length: 20 }, () => DEFECT);
+    const set = await writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 1);
+    expect(set.items).toHaveLength(17);
+    const failed = drops.filter((d) => d === "fail").length;
+    expect(set.stats.failedSlots).toEqual(drops.flatMap((d, i) => (d === "fail" ? [{ slot: i + 1, step: "plant", type: DEFECT.type }] : [])));
+    expect(set.stats.noHookSkips).toEqual(failed === 3 ? {} : { [DEFECT.type!]: 3 - failed });
   });
 
   it("counts the usage of an unusable response, then retries", async () => {

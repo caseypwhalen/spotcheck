@@ -39,10 +39,11 @@ export const WRITER_PROMPT_VERSION = "w2";
 /** Tries per writer step (bad JSON, failed context checks, a plant that changes too much) before generate.ts stops. */
 export const WRITER_TRIES = 3;
 /**
- * A slot whose step fails WRITER_TRIES times is dropped and counted. More than this many dropped
- * slots stops the run (nothing written), since the set would no longer match the plan.
+ * A slot is dropped and counted when its step fails WRITER_TRIES times or the writer declines its
+ * plant (no hook). More than this many dropped slots, of either cause, stops the run (nothing
+ * written), since the set would no longer match the plan.
  */
-export const WRITER_MAX_FAILED_SLOTS = 3;
+export const WRITER_MAX_DROPPED_SLOTS = 3;
 /** Writer calls in flight at once. The spend cap is checked per response, so it can overshoot by the calls in flight. */
 export const WRITER_CONCURRENCY = 4;
 /** generate.ts stops once the writer has spent this much (override with --max-usd). */

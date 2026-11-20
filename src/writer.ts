@@ -12,7 +12,7 @@
 // pilot only (CLAUDE.md rule 1).
 import { z } from "zod";
 import { toKeyEntry, type Slot } from "./allocate";
-import { TODAY_RANGE, WRITER_MAX_FAILED_SLOTS, WRITER_TRIES } from "./config";
+import { TODAY_RANGE, WRITER_MAX_DROPPED_SLOTS, WRITER_TRIES } from "./config";
 import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, requirements, type Draft, type Setup } from "./context-check";
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
 import { diffStats, plantProblems, type DiffStats } from "./plant-check";
@@ -377,8 +377,9 @@ async function pool<T>(n: number, limit: number, task: (i: number) => Promise<T>
 
 /**
  * Writes every slot, drops skipped and failed ones, then shuffles the rest and assigns IDs
- * (CLAUDE.md rule 3: IDs after shuffling). Throws if more than WRITER_MAX_FAILED_SLOTS slots
- * fail, since a set that short no longer matches the plan. Items carry no defect info: Item is
+ * (CLAUDE.md rule 3: IDs after shuffling). Throws if more than WRITER_MAX_DROPPED_SLOTS slots are
+ * dropped (failed and no-hook together), since a set that short no longer matches the plan. The
+ * causes stay counted apart, in failedSlots and noHookSkips. Items carry no defect info: Item is
  * strict, and only the key and the log hold the rest.
  */
 export async function writeSet(
@@ -393,8 +394,10 @@ export async function writeSet(
   const stats = emptyStats();
   const setups = makeSetups(slots, rng);
   const written = await pool(slots.length, concurrency, (i) => writeOne(specs, slots[i]!, setups[i]!, i, deps, stats));
-  if (stats.failedSlots.length > WRITER_MAX_FAILED_SLOTS) {
-    throw new Error(`${stats.failedSlots.length} slots failed (max ${WRITER_MAX_FAILED_SLOTS})`);
+  const failed = stats.failedSlots.length;
+  const noHook = Object.values(stats.noHookSkips).reduce((a, b) => a + b, 0);
+  if (failed + noHook > WRITER_MAX_DROPPED_SLOTS) {
+    throw new Error(`${failed + noHook} slots dropped (max ${WRITER_MAX_DROPPED_SLOTS}): ${failed} failed, ${noHook} no hook`);
   }
   const kept = slots.map((_, i) => i).filter((i) => written[i]!.outcome === "kept");
   const order = rng.shuffle(kept);
