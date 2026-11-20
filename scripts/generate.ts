@@ -30,6 +30,7 @@ import {
   MODELS,
   PATHS,
   PILOT_PLAN,
+  THINKING,
   WRITER_CONCURRENCY,
   WRITER_MAX_USD,
   WRITER_PROMPT_VERSION,
@@ -150,7 +151,7 @@ async function main(argv: string[]): Promise<void> {
   const meta = {
     split: "pilot",
     model: MODELS.writer.id,
-    settings: { ...WRITER_SETTINGS, thinking: "adaptive" },
+    settings: { ...WRITER_SETTINGS, thinking: THINKING },
     promptVersion: WRITER_PROMPT_VERSION,
     planVersion: plan.version,
     rubricVersion: (JSON.parse(readFileSync(path(PATHS.rubric), "utf8")) as { version: string }).version,

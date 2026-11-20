@@ -9,6 +9,11 @@ import {
   judgeSystemPrompt,
   judgeUserPrompt,
   makeRunId,
+  promptDigest,
+  digestOf,
+  promptParts,
+  sampleProblems,
+  userPromptTemplate,
   emptyJudgeStats,
   type JudgeOut,
   type RunConfig,
@@ -139,12 +144,12 @@ describe("prompts", () => {
 });
 
 describe("makeRunId", () => {
-  const cfg: RunConfig = { model: "m", rubricVersion: "2.1", promptVersion: "j1", settings: { max_tokens: 1, effort: "medium" }, split: "pilot" };
+  const cfg: RunConfig = { model: "m", rubricVersion: "2.1", promptVersion: "j1", settings: { max_tokens: 1, effort: "medium", promptDigest: "d1" }, split: "pilot" };
 
   it("is readable and stable, whatever the settings' key order", () => {
     const id = makeRunId("judgeA", cfg);
     expect(id).toMatch(/^pilot-judgeA-j1-[0-9a-f]{8}$/);
-    expect(makeRunId("judgeA", { ...cfg, settings: { effort: "medium", max_tokens: 1 } })).toBe(id);
+    expect(makeRunId("judgeA", { ...cfg, settings: { promptDigest: "d1", effort: "medium", max_tokens: 1 } })).toBe(id);
   });
 
   it("changes when any part of the configuration changes (rule 8)", () => {
@@ -154,9 +159,62 @@ describe("makeRunId", () => {
       { ...cfg, rubricVersion: "2.2" },
       { ...cfg, promptVersion: "j2" },
       { ...cfg, settings: { ...cfg.settings, effort: "high" } },
+      { ...cfg, settings: { ...cfg.settings, promptDigest: "d2" } },
       { ...cfg, split: "dev" },
     ];
     for (const v of variants) expect(makeRunId("judgeA", v)).not.toBe(id);
+  });
+});
+
+describe("promptDigest", () => {
+  const system = judgeSystemPrompt("POLICY", "{}");
+
+  it("is 12 hex characters and stable", () => {
+    expect(promptDigest(system)).toMatch(/^[0-9a-f]{12}$/);
+    expect(promptDigest(system)).toBe(promptDigest(judgeSystemPrompt("POLICY", "{}")));
+  });
+
+  it("changes when the policy or the rubric text changes, even by one character", () => {
+    const d = promptDigest(system);
+    expect(promptDigest(judgeSystemPrompt("POLICY.", "{}"))).not.toBe(d);
+    expect(promptDigest(judgeSystemPrompt("POLICY", "{ }"))).not.toBe(d);
+  });
+
+  it("is the hash of the system prompt, the user wording, the retry wording and the output schema", () => {
+    const parts = promptParts(system);
+    expect(promptDigest(system)).toBe(digestOf(parts));
+    const [sys, plain, retry, schema] = parts;
+    expect(sys).toBe(system);
+    expect(plain).toBe(userPromptTemplate());
+    expect(plain).toContain("{{reply}}");
+    expect(plain).toContain("For each of the five rubric criteria");
+    expect(retry).toContain("Your previous answer was rejected");
+    expect(JSON.parse(schema!)).toMatchObject({ type: "json_schema", schema: { required: [...CRITERIA, "severity"] } });
+    // Any one part changing changes the digest.
+    for (let k = 0; k < parts.length; k++) {
+      const edited = parts.map((p, n) => (n === k ? p + "x" : p));
+      expect(digestOf(edited)).not.toBe(promptDigest(system));
+    }
+  });
+
+  it("the retry part carries one of every problem message the judge can be sent", () => {
+    const problems = sampleProblems();
+    expect(problems).toEqual([
+      "c1_policy_accuracy is a fail but has no quote and source",
+      "the c1_policy_accuracy quote is not an exact substring of the reply",
+      "the c1_policy_accuracy quote is not an exact substring of the customer message",
+      "severity is null although a criterion fails",
+      "severity must be null when every criterion passes",
+      "the response was unusable ({{reason}})",
+    ]);
+    const retry = promptParts(system)[2]!;
+    for (const p of problems) expect(retry).toContain(p);
+  });
+
+  it("the unusable-response message in the digest is the one judgeOne sends", async () => {
+    const f = fake([new BadResponseError("refusal", USAGE), allPass()]);
+    await judgeOne(system, ITEM, "r", 1, deps(f.call), emptyJudgeStats());
+    expect(f.prompts[1]!.user).toContain(sampleProblems().at(-1)!.replace("{{reason}}", "refusal"));
   });
 });
 

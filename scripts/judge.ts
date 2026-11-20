@@ -16,8 +16,8 @@ import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { JUDGE_CONCURRENCY, JUDGE_MAX_USD, JUDGE_PROMPT_VERSION, JUDGES, PATHS, RUNS_PER_ITEM, type JudgeKey } from "../src/config";
-import { judgeItems, judgeSystemPrompt, judgeUserPrompt, makeRunId, type JudgeStats, type RunConfig } from "../src/judge";
+import { JUDGE_CONCURRENCY, JUDGE_MAX_USD, JUDGE_PROMPT_VERSION, JUDGES, PATHS, RUNS_PER_ITEM, THINKING, type JudgeKey } from "../src/config";
+import { judgeItems, judgeSystemPrompt, judgeUserPrompt, makeRunId, promptDigest, type JudgeStats, type RunConfig } from "../src/judge";
 import { anthropicCall, assertModelReady, costUsd, envValue, type Usage } from "../src/llm";
 import { Item, Run, type Split } from "../src/schema";
 
@@ -79,11 +79,13 @@ async function main(argv: string[]): Promise<void> {
   const rubricJson = readFileSync(path(PATHS.rubric), "utf8");
   const rubricVersion = (JSON.parse(rubricJson) as { version: string }).version;
 
+  const system = judgeSystemPrompt(policy, rubricJson);
   const cfg: RunConfig = {
     model: judge.model.id,
     rubricVersion,
     promptVersion: JUDGE_PROMPT_VERSION,
-    settings: { ...judge.settings, thinking: "adaptive" },
+    // promptDigest is not sent to the API; it is recorded here so a run file names the exact prompt.
+    settings: { ...judge.settings, thinking: THINKING, promptDigest: promptDigest(system) },
     split: args.split,
   };
   const runId = makeRunId(judge.name, cfg);
@@ -93,10 +95,9 @@ async function main(argv: string[]): Promise<void> {
   }
 
   assertModelReady(judge.name, judge.model);
-  const system = judgeSystemPrompt(policy, rubricJson);
   const calls = items.length * RUNS_PER_ITEM;
   const estimate = costUsd(judge.model, { inputTokens: calls * ESTIMATE.inputTokens, outputTokens: calls * ESTIMATE.outputTokens });
-  console.log(`${runId}: ${judge.model.id} (effort ${judge.settings.effort}), ${items.length} ${args.split} items x ${RUNS_PER_ITEM} runs.`);
+  console.log(`${runId}: ${judge.model.id} (effort ${judge.settings.effort}, prompt ${cfg.settings.promptDigest}), ${items.length} ${args.split} items x ${RUNS_PER_ITEM} runs.`);
   console.log(`${calls} calls before retries, estimated $${estimate.toFixed(2)}; stops at $${args.maxUsd.toFixed(2)}.`);
 
   if (args.dryRun) {

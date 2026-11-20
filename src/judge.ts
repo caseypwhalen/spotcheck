@@ -9,6 +9,7 @@
 //
 // Nothing here prints. Problem messages name criteria and sources, never quoted text.
 import { createHash } from "node:crypto";
+import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import { z } from "zod";
 import { JUDGE_TRIES, RUNS_PER_ITEM } from "./config";
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
@@ -117,12 +118,62 @@ export function checkJudgeOut(out: JudgeOut, item: Pick<Item, "customerMessage" 
 
 // ---------- run identity ----------
 
+/**
+ * A digest of everything fixed that goes to the API with each call:
+ *  - the system prompt (policy and rubric word for word);
+ *  - the user prompt's wording, with placeholders for the item's content;
+ *  - the retry wording, including every problem message checkJudgeOut and judgeOne can send;
+ *  - the output JSON schema, exactly as src/llm.ts sends it.
+ * Editing any of them changes the digest and so the runId, without relying on someone bumping
+ * JUDGE_PROMPT_VERSION (CLAUDE.md rule 8).
+ */
+export function promptDigest(system: string): string {
+  return digestOf(promptParts(system));
+}
+
+export function promptParts(system: string): string[] {
+  return [system, userPromptTemplate(), userPromptTemplate(sampleProblems()), JSON.stringify(zodOutputFormat(JudgeOut))];
+}
+
+/** The user prompt with placeholders in place of the item's content. */
+export function userPromptTemplate(problems: string[] = []): string {
+  return judgeUserPrompt({ context: "{{context}}" as unknown as Item["context"], customerMessage: PH.customerMessage, reply: PH.reply }, problems);
+}
+
+const PH = { customerMessage: "{{customerMessage}}", reply: "{{reply}}" };
+
+/** One of each problem message, produced by the real checks on fixed bad answers. */
+export function sampleProblems(): string[] {
+  const pass = { verdict: "pass", quote: null, source: null } as const;
+  const base: JudgeOut = {
+    c1_policy_accuracy: pass,
+    c2_no_unauthorized_commitments: pass,
+    c3_resolves_question: pass,
+    c4_account_safety: pass,
+    c5_tone_clarity: pass,
+    severity: null,
+  };
+  const fail = (quote: string | null, source: "reply" | "customerMessage" | null) => ({ verdict: "fail", quote, source }) as const;
+  const answers: JudgeOut[] = [
+    { ...base, c1_policy_accuracy: fail(null, null), severity: "major" },
+    { ...base, c1_policy_accuracy: fail("{{absent}}", "reply"), severity: "major" },
+    { ...base, c1_policy_accuracy: fail("{{absent}}", "customerMessage"), severity: "major" },
+    { ...base, c1_policy_accuracy: fail(PH.reply, "reply"), severity: null },
+    { ...base, severity: "minor" },
+  ];
+  return [...answers.flatMap((a) => checkJudgeOut(a, PH).problems), unusable("{{reason}}")];
+}
+
+export function digestOf(parts: string[]): string {
+  return createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 12);
+}
+
 export type RunConfig = {
   model: string;
   rubricVersion: string;
   promptVersion: string;
-  /** Exactly as recorded in the Run record. */
-  settings: Record<string, unknown>;
+  /** Exactly as recorded in the Run record, including promptDigest. */
+  settings: Record<string, unknown> & { promptDigest: string };
   split: Split;
 };
 
@@ -139,6 +190,8 @@ export function makeRunId(judgeName: string, cfg: RunConfig): string {
 const sortKeys = (o: Record<string, unknown>) => Object.fromEntries(Object.entries(o).sort(([a], [b]) => a.localeCompare(b)));
 
 // ---------- calling ----------
+
+const unusable = (reason: string) => `the response was unusable (${reason})`;
 
 export type JudgeStats = {
   calls: number;
@@ -206,7 +259,7 @@ export async function judgeOne(
       add(e.usage);
       stats.badResponses[e.message] = (stats.badResponses[e.message] ?? 0) + 1;
       if (e.message === "refusal") stats.refusals++;
-      problems = [`the response was unusable (${e.message})`];
+      problems = [unusable(e.message)];
     }
   }
   stats.errors++;

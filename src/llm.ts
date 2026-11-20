@@ -3,7 +3,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { zodOutputFormat } from "@anthropic-ai/sdk/helpers/zod";
 import type { z } from "zod";
-import type { ModelConfig } from "./config";
+import { THINKING, type ModelConfig } from "./config";
 
 export type Usage = { inputTokens: number; outputTokens: number };
 
@@ -60,7 +60,7 @@ export function anthropicCall(m: ModelConfig, settings: AnthropicSettings, clien
     const response = await client.messages.parse({
       model: m.id,
       max_tokens: settings.max_tokens,
-      thinking: { type: "adaptive" },
+      thinking: THINKING,
       output_config: { effort: settings.effort, format: zodOutputFormat(req.schema as z.ZodType<T> & z.ZodObject) },
       system: req.system,
       messages: [{ role: "user", content: req.user }],
