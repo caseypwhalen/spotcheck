@@ -11,6 +11,8 @@ import {
   makeRunId,
   promptDigest,
   digestOf,
+  promptParts,
+  sampleProblems,
   userPromptTemplate,
   emptyJudgeStats,
   type JudgeOut,
@@ -178,13 +180,41 @@ describe("promptDigest", () => {
     expect(promptDigest(judgeSystemPrompt("POLICY", "{ }"))).not.toBe(d);
   });
 
-  it("covers the user prompt's fixed wording too, with placeholders for the item", () => {
-    const t = userPromptTemplate();
-    expect(t).toContain("{{reply}}");
-    expect(t).toContain("{{customerMessage}}");
-    expect(t).toContain("For each of the five rubric criteria");
-    expect(promptDigest(system)).toBe(digestOf(system, t));
-    expect(digestOf(system, t.replace("exactly one quote", "one quote"))).not.toBe(promptDigest(system));
+  it("is the hash of the system prompt, the user wording, the retry wording and the output schema", () => {
+    const parts = promptParts(system);
+    expect(promptDigest(system)).toBe(digestOf(parts));
+    const [sys, plain, retry, schema] = parts;
+    expect(sys).toBe(system);
+    expect(plain).toBe(userPromptTemplate());
+    expect(plain).toContain("{{reply}}");
+    expect(plain).toContain("For each of the five rubric criteria");
+    expect(retry).toContain("Your previous answer was rejected");
+    expect(JSON.parse(schema!)).toMatchObject({ type: "json_schema", schema: { required: [...CRITERIA, "severity"] } });
+    // Any one part changing changes the digest.
+    for (let k = 0; k < parts.length; k++) {
+      const edited = parts.map((p, n) => (n === k ? p + "x" : p));
+      expect(digestOf(edited)).not.toBe(promptDigest(system));
+    }
+  });
+
+  it("the retry part carries one of every problem message the judge can be sent", () => {
+    const problems = sampleProblems();
+    expect(problems).toEqual([
+      "c1_policy_accuracy is a fail but has no quote and source",
+      "the c1_policy_accuracy quote is not an exact substring of the reply",
+      "the c1_policy_accuracy quote is not an exact substring of the customer message",
+      "severity is null although a criterion fails",
+      "severity must be null when every criterion passes",
+      "the response was unusable ({{reason}})",
+    ]);
+    const retry = promptParts(system)[2]!;
+    for (const p of problems) expect(retry).toContain(p);
+  });
+
+  it("the unusable-response message in the digest is the one judgeOne sends", async () => {
+    const f = fake([new BadResponseError("refusal", USAGE), allPass()]);
+    await judgeOne(system, ITEM, "r", 1, deps(f.call), emptyJudgeStats());
+    expect(f.prompts[1]!.user).toContain(sampleProblems().at(-1)!.replace("{{reason}}", "refusal"));
   });
 });
 
