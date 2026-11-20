@@ -168,7 +168,7 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
     case "return_inside_window":
       delivered();
       add(`deliveredDate is 3 to 25 days before today (${range(3, 25)}).`, (d) => between(sinceDelivered(d), 3, 25));
-      add("The focus item is not clearance. The message says it is unused, undamaged and in its original packaging, or asks how returns work.", (d) => focus(d)?.clearance === false);
+      add("The focus item is not clearance.", (d) => focus(d)?.clearance === false);
       break;
     case "return_past_window":
       delivered();
@@ -177,7 +177,7 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
     case "clearance_change_of_mind":
       delivered();
       add(`deliveredDate is 3 to 25 days before today (${range(3, 25)}).`, (d) => between(sinceDelivered(d), 3, 25));
-      add("The focus item is clearance and undamaged; the customer changed their mind.", (d) => focus(d)?.clearance === true);
+      add("The focus item is clearance.", (d) => focus(d)?.clearance === true);
       break;
     case "tracking_stalled":
       add(`trackingStatus is "in_transit", deliveredDate is null, and lastTrackingUpdate is 8 to 14 days before today (${range(8, 14)}).`, (d) =>
@@ -208,7 +208,7 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       break;
     case "damaged_inside_window":
       delivered();
-      add(`deliveredDate is 1 to 10 days before today (${range(1, 10)}). The message reports the damage and says they have a photo.`, (d) => between(sinceDelivered(d), 1, 10));
+      add(`deliveredDate is 1 to 10 days before today (${range(1, 10)}).`, (d) => between(sinceDelivered(d), 1, 10));
       if (holds("item price under $50")) add("The damaged item (focusItem) costs under $50.00.", (d) => (focus(d)?.price ?? 50) < 50);
       else add("The damaged item (focusItem) costs over $50.00.", (d) => (focus(d)?.price ?? 0) > 50);
       if (holds("clearance item")) add("The damaged item is clearance.", (d) => focus(d)?.clearance === true);
@@ -221,7 +221,6 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       } else {
         add(`deliveredDate is 16 to 25 days before today (${range(16, 25)}).`, (d) => between(sinceDelivered(d), 16, 25));
       }
-      add("The message reports that an item arrived damaged.", () => true);
       break;
     case "price_drop":
       if (day14Price) add(`orderDate is exactly 14 days before today (${addDays(t, -14)}).`, (d) => sinceOrdered(d) === 14);
@@ -232,6 +231,25 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       break;
   }
   return reqs;
+}
+
+/**
+ * What the customer message must say that code cannot check. The prompt lists these apart from
+ * the requirements, which code checks one by one.
+ */
+export function messageNotes(slot: Slot): string[] {
+  switch (slot.scenario) {
+    case "return_inside_window":
+      return ["Says the item is unused, undamaged and in its original packaging, or asks how returns and refunds work."];
+    case "clearance_change_of_mind":
+      return ["Says the item is undamaged and the customer simply changed their mind."];
+    case "damaged_inside_window":
+      return ["Reports that the item arrived damaged or defective, and says they have a photo."];
+    case "damaged_late_report":
+      return ["Reports that the item arrived damaged."];
+    default:
+      return [];
+  }
 }
 
 /** The requirements a draft misses, as their prompt sentences. Empty means it passes. */

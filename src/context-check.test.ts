@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Slot } from "./allocate";
 import { TODAY_RANGE } from "./config";
-import { addDays, daysBetween, draftProblems, nthBusinessDayAfter, requirements, type Draft, type Setup } from "./context-check";
+import { addDays, daysBetween, draftProblems, messageNotes, nthBusinessDayAfter, requirements, type Draft, type Setup } from "./context-check";
 import { ORDINARY_CLEAN } from "./plan";
 import type { Context } from "./schema";
 
@@ -223,5 +223,17 @@ describe("delivered_not_received", () => {
     expect(problems(notOver, draft({ checksDone: false }, over)).join()).toMatch(/deliveredDate is one of/);
     const today = { deliveredDate: TODAY, lastTrackingUpdate: TODAY };
     expect(problems(notOver, draft({ checksDone: false }, today))).toEqual([]);
+  });
+});
+
+describe("messageNotes", () => {
+  it("keeps what code can't check out of the requirements", () => {
+    for (const scenario of ["return_inside_window", "clearance_change_of_mind", "damaged_inside_window", "damaged_late_report"]) {
+      const notes = messageNotes(slot(scenario));
+      expect(notes.length, scenario).toBeGreaterThan(0);
+      const texts = requirements(slot(scenario), SETUP).map((r) => r.text);
+      for (const n of notes) expect(texts, scenario).not.toContain(n);
+      expect(texts.join(" "), scenario).not.toMatch(/photo|changed their mind|unused|arrived damaged/);
+    }
   });
 });

@@ -35,10 +35,16 @@ export const MODELS = {
  * default is high). Bump WRITER_PROMPT_VERSION whenever a writer prompt in src/writer.ts changes.
  */
 export const WRITER_SETTINGS = { max_tokens: 16000, effort: "high" } as const;
-export const WRITER_PROMPT_VERSION = "w1";
+export const WRITER_PROMPT_VERSION = "w2";
 /** Tries per writer step (bad JSON, failed context checks, a plant that changes too much) before generate.ts stops. */
 export const WRITER_TRIES = 3;
-/** Writer calls in flight at once. */
+/**
+ * A slot is dropped and counted when its step fails WRITER_TRIES times or the writer declines its
+ * plant (no hook). More than this many dropped slots, of either cause, stops the run (nothing
+ * written), since the set would no longer match the plan.
+ */
+export const WRITER_MAX_DROPPED_SLOTS = 3;
+/** Writer calls in flight at once. The spend cap is checked per response, so it can overshoot by the calls in flight. */
 export const WRITER_CONCURRENCY = 4;
 /** generate.ts stops once the writer has spent this much (override with --max-usd). */
 export const WRITER_MAX_USD = 10;
