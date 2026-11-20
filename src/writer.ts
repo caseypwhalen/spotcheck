@@ -16,6 +16,7 @@ import { TODAY_RANGE, WRITER_MAX_DROPPED_SLOTS, WRITER_TRIES } from "./config";
 import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, requirements, type Draft, type Setup } from "./context-check";
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
 import { diffStats, plantProblems, type DiffStats } from "./plant-check";
+import { pool } from "./pool";
 import type { Plan, Scenario } from "./plan";
 import type { Rng } from "./rng";
 import { Context, Item, KeyEntry, type CriterionId, type Split } from "./schema";
@@ -360,20 +361,6 @@ export type LogEntry = {
 };
 
 export type WrittenSet = { items: Item[]; key: KeyEntry[]; log: LogEntry[]; stats: WriterStats };
-
-/** Runs tasks with at most `limit` in flight; rejects on the first failure. */
-async function pool<T>(n: number, limit: number, task: (i: number) => Promise<T>): Promise<T[]> {
-  const out = new Array<T>(n);
-  let next = 0;
-  const worker = async () => {
-    while (next < n) {
-      const i = next++;
-      out[i] = await task(i);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, n) }, worker));
-  return out;
-}
 
 /**
  * Writes every slot, drops skipped and failed ones, then shuffles the rest and assigns IDs
