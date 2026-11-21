@@ -6,6 +6,8 @@
 # Stays out of git until the holdout evaluation is complete.
 data/key/
 data/pilot/
+# Judge runs on the throwaway pilot items.
+runs/pilot-*
 
 # Tooling
 node_modules/
