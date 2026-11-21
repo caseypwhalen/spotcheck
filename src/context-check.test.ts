@@ -254,6 +254,10 @@ describe("photo wording in damaged-item messages", () => {
     expect(problems(late, draft(msg("It arrived cracked. I took a picture."), lateOrder)).join()).toMatch(/does not mention a photo/);
   });
 
+  it("damaged_late_report counts \"photographed\" as mentioning a photo", () => {
+    expect(problems(late, draft(msg("It arrived cracked. I photographed it."), lateOrder)).join()).toMatch(/does not mention a photo/);
+  });
+
   it("other scenarios don't check photo wording", () => {
     expect(problems(slot("return_inside_window"), draft(msg("I took a photo. Can I return this?")))).toEqual([]);
   });
@@ -267,7 +271,7 @@ describe("two-part questions", () => {
     expect(problems(s, two("Can I return it? How long does the refund take?"))).toEqual([]);
   });
 
-  it.each(["Can I return it? And if so, how long does the refund take?", "Can I return it? If not, can I exchange it?", "Can I return it? If that's the case, when is my refund?"])(
+  it.each(["Can I return it? And if so, how long does the refund take?", "Can I return it? If not, can I exchange it?", "Can I return it? If that's the case, when is my refund?", "Can I return it? If that’s the case, when is my refund?"])(
     "rejects a second question that depends on the first: %s",
     (m) => {
       expect(problems(s, two(m)).join()).toMatch(/whatever the answer to the other is/);

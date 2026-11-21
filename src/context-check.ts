@@ -74,7 +74,7 @@ const FOCUS = new Set(["return_inside_window", "clearance_change_of_mind", "dama
  * Whether a photo was sent must be unambiguous: the pilot's "I took a photo" read as attached to
  * the judges but not to Casey, and approving a damaged-item claim depends on it (2026-11-21).
  */
-const PHOTO = /\b(photos?|pictures?|pics?|images?)\b/i;
+const PHOTO = /\b(photo\w*|pictures?|pics?|images?)\b/i;
 const ATTACHED = /\battach(ed|ing)?\b/i;
 export const photoAttached = (message: string) => PHOTO.test(message) && ATTACHED.test(message);
 
@@ -82,7 +82,7 @@ export const photoAttached = (message: string) => PHOTO.test(message) && ATTACHE
  * A follow-up that only matters for one answer to the first question ("Can I return it? And if
  * so, ..."). A reply can then leave it moot, so removing its answer plants nothing (pilot-06).
  */
-const DEPENDENT = /\bif (so|not|yes|no|that'?s the case|that is the case)\b/i;
+const DEPENDENT = /\bif (so|not|yes|no|that['’]?s the case|that is the case)\b/i;
 export const dependsOnFirst = (text: string) => DEPENDENT.test(text);
 
 /** Scenarios that may have no order, so code decides hasOrder for them. */
