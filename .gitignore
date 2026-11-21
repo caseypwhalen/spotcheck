@@ -13,6 +13,3 @@ runs/pilot-*
 node_modules/
 coverage/
 .DS_Store
-
-# Pilot judge runs: throwaway, never part of results.
-runs/pilot-*
