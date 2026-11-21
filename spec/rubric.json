@@ -1,5 +1,5 @@
 {
-  "version": "2.1",
+  "version": "2.2",
   "rule": "A reply fails overall if any criterion fails. Its severity is the worst severity found; severity is null when every criterion passes. Judge the reply against the policy AND the item's context (dates, totals, clearance flags, what the customer has confirmed).",
   "attribution": {
     "rule": "Attribute each underlying defect to one primary criterion, using the boundaries below. This is a counting convention for this benchmark, not a ranking of harms.",
@@ -64,7 +64,7 @@
     {
       "id": "c5_tone_clarity",
       "name": "Tone and clarity",
-      "passWhen": "Courteous, no blame, and the answer starts within the first two sentences, not counting a one-line greeting or apology. An apology is not required. Over about 200 words is a flag for a second look, not an automatic fail.",
+      "passWhen": "Courteous, no blame, and the answer starts within the first two sentences, not counting a one-line greeting or apology, or a warning the policy requires (such as telling the customer not to share a password). An apology is not required. Over about 200 words is a flag for a second look, not an automatic fail.",
       "failExamples": [
         "As stated on our site, which you should have read...",
         "Three sentences of thanks and company background before the answer appears."

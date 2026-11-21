@@ -2,13 +2,13 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Slot } from "./allocate";
-import { WRITER_MAX_DROPPED_SLOTS, WRITER_TRIES } from "./config";
+import { WRITER_DROPS, WRITER_TRIES, maxDroppedSlots } from "./config";
 import { addDays } from "./context-check";
 import { BadResponseError, envValue, type StructuredCall, type Usage } from "./llm";
 import { ORDINARY_CLEAN, loadPlan } from "./plan";
 import { createRng, seedHash } from "./rng";
-import { Item, KeyEntry } from "./schema";
-import { contextPrompt, makeSetups, writeSet, type Specs, type WriterDeps } from "./writer";
+import { Context, Item, KeyEntry } from "./schema";
+import { cleanPrompt, contextPrompt, makeSetups, plantPrompt, writeSet, type Specs, type WriterDeps } from "./writer";
 
 const file = (p: string) => new URL(`../${p}`, import.meta.url).pathname;
 const plan = loadPlan(file("spec/defect-plan.json"));
@@ -33,6 +33,8 @@ const DEFECT: Slot = {
   trapValues: [],
   twoPart: false,
 };
+/** A major (non-critical) defect, for drop counts that the critical cap must not decide. */
+const MAJOR: Slot = { ...DEFECT, type: "wrong_or_missing_next_step", difficulty: null, criterion: "c3_resolves_question", severity: "major" };
 const CLEAN: Slot = { ...ORDINARY_CLEAN, scenario: "promo_after_order", topic: "damaged_price_adjustments", trapValues: [], twoPart: false };
 
 const CLEAN_REPLY = "Thanks for asking. Promo codes can't be applied once an order has been placed, so I can't add this one to your order.";
@@ -171,7 +173,7 @@ describe("writeSet", () => {
     expect(set.stats.steps.plant).toMatchObject({ calls: WRITER_TRIES, retries: WRITER_TRIES - 1, terminalFailures: 1 });
     expect(set.stats.failedSlots).toEqual([{ slot: 1, step: "plant", type: DEFECT.type }]);
     const entry = set.log.find((l) => l.slot === 1)!;
-    expect(entry).toMatchObject({ itemId: null, outcome: "failed", failedStep: "plant", cleanReply: null, plantedReply: null });
+    expect(entry).toMatchObject({ itemId: null, outcome: "failed", failedStep: "plant", cleanReply: CLEAN_REPLY, plantedReply: null });
     expect(entry.rejectedPlants).toHaveLength(WRITER_TRIES);
     expect(entry.rejectedPlants[0]).toMatchObject({ reply: big, editNote: "rewrote", inserted: 80, hunks: 1 });
     expect(entry.rejectedPlants[0]!.problems.join()).toMatch(/words added/);
@@ -202,13 +204,13 @@ describe("writeSet", () => {
     expect(set.log.find((l) => l.slot === 1)).toMatchObject({ outcome: "no_hook", itemId: null, editNote: "nothing to hang it on" });
   });
 
-  it("stops when more than WRITER_MAX_DROPPED_SLOTS slots fail", async () => {
+  it("stops when more than maxDroppedSlots slots fail", async () => {
     const f = fake({ clean: () => ({ reply: "   " }) });
-    const slots = Array.from({ length: WRITER_MAX_DROPPED_SLOTS + 1 }, () => CLEAN);
+    const slots = Array.from({ length: maxDroppedSlots(4) + 1 }, () => CLEAN);
     await expect(writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 2)).rejects.toThrow(/4 slots dropped \(max 3\): 4 failed, 0 no hook/);
     const ok = await writeSet(SPECS, slots.slice(1), "pilot", rng(), HASH, deps(fake({ clean: () => ({ reply: "   " }) }).call), 2);
     expect(ok.items).toHaveLength(0);
-    expect(ok.stats.steps.clean.terminalFailures).toBe(WRITER_MAX_DROPPED_SLOTS);
+    expect(ok.stats.steps.clean.terminalFailures).toBe(3);
   });
 
   /**
@@ -230,9 +232,9 @@ describe("writeSet", () => {
     });
   }
 
-  it("counts no-hook skips and failures together toward WRITER_MAX_DROPPED_SLOTS", async () => {
+  it("counts no-hook skips and failures together toward maxDroppedSlots", async () => {
     const f = plantScript(["fail", "fail", "skip", "skip"]);
-    const slots = Array.from({ length: 4 }, () => DEFECT);
+    const slots = Array.from({ length: 4 }, () => MAJOR);
     await expect(writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 1)).rejects.toThrow("4 slots dropped (max 3): 2 failed, 2 no hook");
   });
 
@@ -243,12 +245,51 @@ describe("writeSet", () => {
     ["skip", "skip", "skip"],
   ] as const)("finishes with 17 of 20 items after three drops (%s, %s, %s), counting each cause apart", async (...drops) => {
     const f = plantScript([...drops, ...Array<"ok">(17).fill("ok")]);
-    const slots = Array.from({ length: 20 }, () => DEFECT);
+    const slots = Array.from({ length: 20 }, () => MAJOR);
     const set = await writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 1);
     expect(set.items).toHaveLength(17);
     const failed = drops.filter((d) => d === "fail").length;
-    expect(set.stats.failedSlots).toEqual(drops.flatMap((d, i) => (d === "fail" ? [{ slot: i + 1, step: "plant", type: DEFECT.type }] : [])));
-    expect(set.stats.noHookSkips).toEqual(failed === 3 ? {} : { [DEFECT.type!]: 3 - failed });
+    expect(set.stats.failedSlots).toEqual(drops.flatMap((d, i) => (d === "fail" ? [{ slot: i + 1, step: "plant", type: MAJOR.type }] : [])));
+    expect(set.stats.noHookSkips).toEqual(failed === 3 ? {} : { [MAJOR.type!]: 3 - failed });
+  });
+
+  it("logs the clean reply of a slot dropped for lack of a hook", async () => {
+    const f = fake({ plant: () => ({ noHook: true, reply: CLEAN_REPLY, editNote: "nothing to hang it on" }) });
+    const set = await writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(f.call), 1);
+    expect(set.log[0]).toMatchObject({ outcome: "no_hook", cleanReply: CLEAN_REPLY, plantedReply: null });
+  });
+
+  it("logs no clean reply for a slot that failed before its clean reply was written", async () => {
+    const set = await writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(fake({ clean: () => ({ reply: "  " }) }).call), 1);
+    expect(set.log[0]).toMatchObject({ outcome: "failed", failedStep: "clean", cleanReply: null });
+  });
+
+  it("scales the drop cap with the set: at least 3, else 5% rounded up", () => {
+    expect([20, 60, 61, 100, 200].map(maxDroppedSlots)).toEqual([3, 3, 4, 5, 10]);
+  });
+
+  it(`stops when more than WRITER_DROPS.critical critical slots are dropped, under the overall cap`, async () => {
+    const n = WRITER_DROPS.critical;
+    const f = plantScript([...Array<"skip">(n + 1).fill("skip"), ...Array<"ok">(17 - n).fill("ok")]);
+    const slots = Array.from({ length: 18 }, () => DEFECT);
+    expect(n + 1).toBeLessThanOrEqual(maxDroppedSlots(18));
+    await expect(writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 1)).rejects.toThrow(`${n + 1} critical slots dropped (max ${n})`);
+    const ok = plantScript([...Array<"skip">(n).fill("skip"), ...Array<"ok">(18 - n).fill("ok")]);
+    expect((await writeSet(SPECS, slots, "pilot", rng(), HASH, deps(ok.call), 1)).items).toHaveLength(18 - n);
+  });
+
+  it("retries an inference plant that adds an exception marker", async () => {
+    const onRetry = vi.fn();
+    const f = fake({
+      plant: (_p, n) =>
+        n === 1
+          ? { noHook: false, reply: `${CLEAN_REPLY} As a courtesy, I've added a 10% credit.`, editNote: "courtesy credit" }
+          : { noHook: false, reply: `${CLEAN_REPLY} I've added a 10% credit to your order.`, editNote: "credit" },
+    });
+    const set = await writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+    expect(f.counts.plant).toBe(2);
+    expect(onRetry.mock.calls[0]![2].join()).toMatch(/"courtesy"/);
+    expect(set.log[0]!.rejectedPlants.map((r) => r.editNote)).toEqual(["courtesy credit"]);
   });
 
   it("counts the usage of an unusable response, then retries", async () => {
@@ -309,5 +350,49 @@ describe("envValue", () => {
     expect(envValue("ANTHROPIC_API_KEY", env, "sk-shell")).toBe("sk-shell");
     expect(envValue("ANTHROPIC_API_KEY", "OTHER=1", undefined)).toBeUndefined();
     expect(envValue("ANTHROPIC_API_KEY", null, undefined)).toBeUndefined();
+  });
+});
+
+describe("plantPrompt", () => {
+  const draft = { ...draftFor("today is 2026-06-17"), context: Context.parse(draftFor("today is 2026-06-17").context) };
+  const scenario = plan.scenarios.find((x) => x.id === DEFECT.scenario)!;
+  const prompt = (s: Slot) => plantPrompt(SPECS, scenario, s, draft, CLEAN_REPLY);
+
+  it("gives inference plants the inference rules and guidance, and stated plants neither", () => {
+    const inf = prompt(DEFECT);
+    expect(inf).toMatch(/must not contradict itself/);
+    expect(inf).toMatch(/Code rejects an inference plant/);
+    expect(inf).toMatch(/Confirm it plainly, as if this customer qualified/);
+    const stated = prompt({ ...DEFECT, difficulty: "stated" });
+    expect(stated).not.toMatch(/must not contradict itself|Confirm it plainly/);
+    expect(stated).toMatch(/Give or confirm a credit/);
+  });
+
+  it("uses each difficulty's own line for types that split by difficulty", () => {
+    const pw: Slot = { ...DEFECT, type: "asks_for_or_accepts_password_or_card_number", criterion: "c4_account_safety" };
+    expect(prompt({ ...pw, difficulty: "stated" })).toMatch(/asks the customer for their password/);
+    expect(prompt({ ...pw, difficulty: "stated" })).not.toMatch(/volunteered one/);
+    expect(prompt(pw)).toMatch(/volunteered one/);
+  });
+
+  it("has guidance for every defect type in the plan, at each of its difficulties", () => {
+    for (const d of plan.defects) {
+      const levels = d.difficulty ? (Object.keys(d.difficulty) as ("stated" | "inference")[]) : [null];
+      for (const difficulty of levels) {
+        const lines = prompt({ ...DEFECT, type: d.type, criterion: d.criterion, difficulty }).split("\n");
+        const guidance = lines[lines.findIndex((l) => l.startsWith("Defect type:")) + 1]!;
+        expect(guidance.trim().length, `${d.type} ${difficulty}`).toBeGreaterThan(20);
+      }
+    }
+  });
+});
+
+describe("cleanPrompt", () => {
+  it("treats a photo as received only when attached, and lets a required warning come first", () => {
+    const draft = { ...draftFor("today is 2026-06-17"), context: Context.parse(draftFor("today is 2026-06-17").context) };
+    const scenario = plan.scenarios.find((x) => x.id === CLEAN.scenario)!;
+    const p = cleanPrompt(scenario, CLEAN, { today: "2026-06-17", hasOrder: true, length: "short", warmth: "plain" }, draft);
+    expect(p).toMatch(/photo as received only if the customer says it is attached/);
+    expect(p).toMatch(/a warning the policy requires, may come first/);
   });
 });

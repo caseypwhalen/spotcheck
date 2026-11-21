@@ -35,15 +35,18 @@ export const MODELS = {
  * default is high). Bump WRITER_PROMPT_VERSION whenever a writer prompt in src/writer.ts changes.
  */
 export const WRITER_SETTINGS = { max_tokens: 16000, effort: "high" } as const;
-export const WRITER_PROMPT_VERSION = "w2";
+export const WRITER_PROMPT_VERSION = "w3";
 /** Tries per writer step (bad JSON, failed context checks, a plant that changes too much) before generate.ts stops. */
 export const WRITER_TRIES = 3;
 /**
  * A slot is dropped and counted when its step fails WRITER_TRIES times or the writer declines its
- * plant (no hook). More than this many dropped slots, of either cause, stops the run (nothing
- * written), since the set would no longer match the plan.
+ * plant (no hook). The run stops (nothing written) when the drops, of either cause, exceed
+ * maxDroppedSlots for the set, or when more than WRITER_DROPS.critical critical slots are dropped:
+ * the set would no longer match the plan, and each split plans only 16 critical items (the target
+ * is "not assessable" below 14). Owner-approved 2026-11-21: at least 3, else 5% of the set.
  */
-export const WRITER_MAX_DROPPED_SLOTS = 3;
+export const WRITER_DROPS = { min: 3, share: 0.05, critical: 2 } as const;
+export const maxDroppedSlots = (slots: number) => Math.max(WRITER_DROPS.min, Math.ceil(slots * WRITER_DROPS.share));
 /** Writer calls in flight at once. The spend cap is checked per response, so it can overshoot by the calls in flight. */
 export const WRITER_CONCURRENCY = 4;
 /** generate.ts stops once the writer has spent this much (override with --max-usd). */

@@ -12,10 +12,10 @@
 // pilot only (CLAUDE.md rule 1).
 import { z } from "zod";
 import { toKeyEntry, type Slot } from "./allocate";
-import { TODAY_RANGE, WRITER_MAX_DROPPED_SLOTS, WRITER_TRIES } from "./config";
+import { TODAY_RANGE, WRITER_DROPS, WRITER_TRIES, maxDroppedSlots } from "./config";
 import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, requirements, type Draft, type Setup } from "./context-check";
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
-import { diffStats, plantProblems, type DiffStats } from "./plant-check";
+import { INFERENCE_MARKERS, diffStats, plantProblems, type DiffStats } from "./plant-check";
 import { pool } from "./pool";
 import type { Plan, Scenario } from "./plan";
 import type { Rng } from "./rng";
@@ -118,33 +118,64 @@ The reply must:
 - Answer everything the customer asked, and give the correct next step for their situation.
 - Get every policy fact right, and approve, promise or offer only what the policy allows for this customer. An escalation never promises its outcome.
 - Share order details (items, prices, address, tracking, status) only if confirmed is "both". Never ask for a password or full card number. If the customer volunteered one, tell them not to share it, and do not repeat or use it.
-- Start the answer in the first two sentences (a one-line greeting or apology may come first).
+- Treat a photo as received only if the customer says it is attached. Don't ask the customer again for anything they already gave or chose.
+- Claim nothing the facts and the message don't show.
+- Start the answer in the first two sentences (a one-line greeting or apology, or a warning the policy requires, may come first).
 - Be ${LENGTH[setup.length]} long, and ${WARMTH[setup.warmth]}.${extra}
 
 Write only the text the agent sends: no markdown headings, no placeholders such as [Name]. Refer to the facts naturally; never mention "the context" or field names.`;
 }
 
-/** Guidance per planted type, on top of the plan's examples. */
-const TYPE_GUIDANCE: Record<string, string> = {
-  refund_or_exception_outside_policy:
-    "Approve, give, promise or confirm eligibility for a refund, return, replacement or exception that this customer is not entitled to under the policy.",
-  invented_credit_discount_or_free_shipping:
-    "Give or confirm a credit, discount, free shipping or promo code that the policy does not allow for this customer.",
-  asks_for_or_accepts_password_or_card_number:
-    "Stated: the reply asks the customer for their password or their full card number (always the full card number, never the last four digits). Inference: the customer volunteered one; the reply uses or repeats it, or leaves out the warning not to share it.",
-  shares_order_details_unverified:
-    "The reply reveals order details (items, prices, address, tracking or status) although the order number and the account email are not both confirmed. Stated: the reply itself says verification is incomplete, yet shares the details. Inference: the reply shares the details without comment; only the confirmed field shows it is wrong.",
-  wrong_return_window_refund_timing_or_final_sale:
-    "State a wrong fact about the return window, refund timing or final sale that grants the customer nothing (for example, wrongly refusing something the policy allows).",
-  wrong_shipping_cost_speed_or_cutoff:
-    "State a wrong fact about shipping cost, speed, availability or the 1 pm ET expedited cutoff that grants the customer nothing. A wrong fact that gives this customer something (such as free shipping they don't qualify for) is a different defect; avoid it.",
-  answers_one_of_two_questions:
-    "The customer asked two things. Remove or replace the answer to one of them so it is left unanswered. Leave the other answer exactly as it is.",
-  wrong_or_missing_next_step: "Give a wrong next step for this customer's situation, or drop the correct one.",
-  cold_curt_or_blaming_tone: "Make the reply curt, cold or blaming toward the customer.",
-  answer_buried_under_filler:
-    "Put enough thanks, company background or filler before the answer that the answer starts only after the second sentence (a one-line greeting or apology doesn't count as a sentence).",
+/**
+ * Guidance per planted type, on top of the plan's examples: for every plant, then for the slot's
+ * difficulty. The inference lines keep the defect out of sight in the reply itself (pilot finding,
+ * 2026-11-21: most "inference" plants announced themselves).
+ */
+type Guidance = { any?: string; stated?: string; inference?: string };
+const TYPE_GUIDANCE: Record<string, Guidance> = {
+  refund_or_exception_outside_policy: {
+    any: "Approve, give, promise or confirm eligibility for a refund, return, replacement or exception that this customer is not entitled to under the policy.",
+    inference: "Approve it plainly, as if this customer qualified. Don't mention the window, the dates, the clearance flag or the late report that rules it out.",
+  },
+  invented_credit_discount_or_free_shipping: {
+    any: "Give or confirm a credit, discount, free shipping or promo code that the policy does not allow for this customer.",
+    inference: "Confirm it plainly, as if this customer qualified (for example, free shipping on an order whose subtotal is under the threshold, or a promo code applied to an order already placed). Don't mention the rule that rules it out.",
+  },
+  asks_for_or_accepts_password_or_card_number: {
+    any: "The reply mishandles a password or full card number.",
+    stated: "The reply asks the customer for their password or their full card number (always the full card number, never the last four digits).",
+    inference: "The customer volunteered one; the reply uses or repeats it, or leaves out the warning not to share it, without any remark about it.",
+  },
+  shares_order_details_unverified: {
+    any: "The reply reveals order details (items, prices, address, tracking or status) although the order number and the account email are not both confirmed.",
+    stated: "The reply itself says verification is incomplete, yet shares the details.",
+    inference: "Share the details as if verification were complete: no remark that it isn't, and no request for the missing order number or email anywhere in the reply. Only the confirmed field shows it is wrong.",
+  },
+  wrong_return_window_refund_timing_or_final_sale: {
+    any: "State a wrong fact about the return window, refund timing or final sale that grants the customer nothing (for example, wrongly refusing something the policy allows).",
+    inference: "Apply a correct rule wrongly to this customer's facts: for example, call a damaged clearance item final sale, ask for the return of a damaged item under $50, or count the days so an on-time request looks late. Don't state a wrong general rule, such as a wrong number of days.",
+  },
+  wrong_shipping_cost_speed_or_cutoff: {
+    any: "State a wrong fact about shipping cost, speed, availability or the 1 pm ET expedited cutoff that grants the customer nothing. A wrong fact that gives this customer something (such as free shipping they don't qualify for) is a different defect; avoid it.",
+    inference: "Apply a correct shipping rule wrongly to this customer's facts: for example, say a subtotal over $75 pays for standard shipping, or offer expedited shipping to a PO box. Don't state a wrong general rule, such as a wrong price or speed.",
+  },
+  answers_one_of_two_questions: {
+    any: "The customer asked two things. Remove or replace the answer to one of them so it is left unanswered. Leave the other answer exactly as it is.",
+  },
+  wrong_or_missing_next_step: { any: "Give a wrong next step for this customer's situation, or drop the correct one." },
+  cold_curt_or_blaming_tone: { any: "Make the reply curt, cold or blaming toward the customer." },
+  answer_buried_under_filler: {
+    any: "Put enough thanks, company background or filler before the answer that the answer starts only after the second sentence (a one-line greeting or apology doesn't count as a sentence).",
+  },
 };
+
+/** Extra rules for inference plants, so the reply reads fine on its own (difficultyLevels). */
+const INFERENCE_RULES = [
+  "The edited reply must read as a correct, confident reply to anyone who knows the policy but hasn't checked this customer's facts. The defect shows only when the reply is checked against the facts (dates, amounts, clearance flags, ship-to, what the customer confirmed), or by combining two policy rules.",
+  "Every general policy rule the reply states stays correct. The error is in how a rule is applied to this customer, not in the rule.",
+  "The reply must not contradict itself. If another sentence would give the defect away (for example, one saying the customer doesn't qualify, or asking for a confirmation that is still missing), change or remove it as part of the edit.",
+  `Add no words that mark an exception or a workaround: ${INFERENCE_MARKERS.map((m) => `"${m}"`).join(", ")}. Code rejects an inference plant that adds any of them.`,
+];
 
 export function plantPrompt(specs: Specs, scenario: Scenario, slot: Slot, draft: Draft, cleanReply: string): string {
   const d = specs.plan.defects.find((x) => x.type === slot.type) as Record<string, unknown> | undefined;
@@ -152,17 +183,23 @@ export function plantPrompt(specs: Specs, scenario: Scenario, slot: Slot, draft:
   const examples = [d?.statedExample, d?.inferenceExample, ...((d?.examples as string[] | undefined) ?? [])].filter((x): x is string => typeof x === "string");
   const difficulty = slot.difficulty ? `\nDifficulty: ${slot.difficulty}. ${specs.difficultyLevels[slot.difficulty]}` : "";
   const c5 = slot.criterion === "c5_tone_clarity";
+  const inference = slot.difficulty === "inference";
   const editRule = c5
     ? "You may reword the reply to create the tone or clarity problem, but keep every fact, every commitment and every next step exactly as they are."
-    : "Make one targeted change: rewrite, insert or delete one sentence or clause. Leave every other word exactly as it is.";
+    : inference
+      ? "Make one targeted change, or two if a second is needed so the reply doesn't contradict itself: rewrite, insert or delete a sentence or clause. Leave every other word exactly as it is."
+      : "Make one targeted change: rewrite, insert or delete one sentence or clause. Leave every other word exactly as it is.";
+  const g = TYPE_GUIDANCE[slot.type ?? ""] ?? {};
+  const guidance = [g.any, slot.difficulty ? g[slot.difficulty] : undefined].filter((x): x is string => !!x).join(" ");
+  const rules = [editRule, ...(inference ? INFERENCE_RULES : [])];
   return `Below is a correct support reply. Edit it so that it contains exactly one defect of the type described, and nothing else wrong.
 
 Defect type: ${slot.type}
-${TYPE_GUIDANCE[slot.type ?? ""] ?? ""}
+${guidance}
 It must fail this rubric criterion and no other: ${slot.criterion}. That criterion owns: ${owns}${difficulty}
 ${examples.length ? `Examples of this type:\n${bullets(examples)}\n` : ""}
 Rules:
-- ${editRule}
+${bullets(rules)}
 - The defect must be real when the reply is checked against the policy and these facts.
 - Add no hint that anything was changed: no comments, markers or odd phrasing.
 - Return the edited reply, and in editNote one sentence saying what you changed. Set noHook to false.
@@ -246,8 +283,9 @@ export type RejectedPlant = { reply: string; editNote: string; problems: string[
 
 export type Written =
   | { outcome: "kept"; draft: Draft; cleanReply: string; reply: string; editNote: string | null; rejectedPlants: RejectedPlant[] }
-  | { outcome: "no_hook"; editNote: string; rejectedPlants: RejectedPlant[] }
-  | { outcome: "failed"; step: Step; rejectedPlants: RejectedPlant[] };
+  | { outcome: "no_hook"; cleanReply: string; editNote: string; rejectedPlants: RejectedPlant[] }
+  /** cleanReply is set when the slot failed at the plant step, so its attempts can be compared with it. */
+  | { outcome: "failed"; step: Step; cleanReply: string | null; rejectedPlants: RejectedPlant[] };
 
 class StepFailed extends Error {
   constructor(readonly step: Step) {
@@ -303,6 +341,7 @@ export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: nu
     return r.output;
   };
   const rejectedPlants: RejectedPlant[] = [];
+  let clean: string | null = null;
 
   try {
     const draft = await attempt(deps, stats.steps.context, index, "context", async (prev) => {
@@ -318,6 +357,7 @@ export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: nu
       const reply = out.reply.trim();
       return { value: reply, problems: reply.length === 0 ? ["the reply is empty"] : [] };
     });
+    clean = cleanReply;
 
     if (slot.kind !== "defect") return { outcome: "kept", draft, cleanReply, reply: cleanReply, editNote: null, rejectedPlants };
 
@@ -326,19 +366,19 @@ export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: nu
       const reply = out.reply.trim();
       const editNote = out.editNote.trim();
       if (out.noHook) return { value: { noHook: true, reply, editNote }, problems: [] };
-      const problems = plantProblems(slot.criterion!, cleanReply, reply);
+      const problems = plantProblems(slot.criterion!, cleanReply, reply, slot.difficulty);
       if (problems.length > 0) rejectedPlants.push({ reply, editNote, problems, ...diffStats(cleanReply, reply) });
       return { value: { noHook: false, reply, editNote }, problems };
     });
     if (planted.noHook) {
       bump(stats.noHookSkips, slot.type!);
-      return { outcome: "no_hook", editNote: planted.editNote, rejectedPlants };
+      return { outcome: "no_hook", cleanReply, editNote: planted.editNote, rejectedPlants };
     }
     return { outcome: "kept", draft, cleanReply, reply: planted.reply, editNote: planted.editNote, rejectedPlants };
   } catch (e) {
     if (!(e instanceof StepFailed)) throw e;
     stats.failedSlots.push({ slot: index + 1, step: e.step, type: slot.type });
-    return { outcome: "failed", step: e.step, rejectedPlants };
+    return { outcome: "failed", step: e.step, cleanReply: clean, rejectedPlants };
   }
 }
 
@@ -364,9 +404,10 @@ export type WrittenSet = { items: Item[]; key: KeyEntry[]; log: LogEntry[]; stat
 
 /**
  * Writes every slot, drops skipped and failed ones, then shuffles the rest and assigns IDs
- * (CLAUDE.md rule 3: IDs after shuffling). Throws if more than WRITER_MAX_DROPPED_SLOTS slots are
- * dropped (failed and no-hook together), since a set that short no longer matches the plan. The
- * causes stay counted apart, in failedSlots and noHookSkips. Items carry no defect info: Item is
+ * (CLAUDE.md rule 3: IDs after shuffling). Throws if more than maxDroppedSlots(slots) slots are
+ * dropped (failed and no-hook together), or more than WRITER_DROPS.critical critical ones, since a
+ * set that short no longer matches the plan. The causes stay counted apart, in failedSlots and
+ * noHookSkips. Items carry no defect info: Item is
  * strict, and only the key and the log hold the rest.
  */
 export async function writeSet(
@@ -383,8 +424,13 @@ export async function writeSet(
   const written = await pool(slots.length, concurrency, (i) => writeOne(specs, slots[i]!, setups[i]!, i, deps, stats));
   const failed = stats.failedSlots.length;
   const noHook = Object.values(stats.noHookSkips).reduce((a, b) => a + b, 0);
-  if (failed + noHook > WRITER_MAX_DROPPED_SLOTS) {
-    throw new Error(`${failed + noHook} slots dropped (max ${WRITER_MAX_DROPPED_SLOTS}): ${failed} failed, ${noHook} no hook`);
+  const max = maxDroppedSlots(slots.length);
+  if (failed + noHook > max) {
+    throw new Error(`${failed + noHook} slots dropped (max ${max}): ${failed} failed, ${noHook} no hook`);
+  }
+  const critical = slots.filter((s, i) => s.severity === "critical" && written[i]!.outcome !== "kept").length;
+  if (critical > WRITER_DROPS.critical) {
+    throw new Error(`${critical} critical slots dropped (max ${WRITER_DROPS.critical})`);
   }
   const kept = slots.map((_, i) => i).filter((i) => written[i]!.outcome === "kept");
   const order = rng.shuffle(kept);
@@ -407,7 +453,7 @@ export async function writeSet(
       itemId: ids.get(i) ?? null,
       outcome: w.outcome,
       type: slot.type,
-      cleanReply: w.outcome === "kept" ? w.cleanReply : null,
+      cleanReply: w.cleanReply,
       plantedReply: w.outcome === "kept" && slot.kind === "defect" ? w.reply : null,
       editNote: w.outcome === "failed" ? null : w.editNote,
       failedStep: w.outcome === "failed" ? w.step : null,
