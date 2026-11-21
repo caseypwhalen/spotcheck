@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { PLANT_LIMITS, diffStats, plantProblems } from "./plant-check";
+import { INFERENCE_MARKERS, PLANT_LIMITS, PLANT_MERGE_GAP, addedMarkers, diffStats, plantProblems } from "./plant-check";
 
 const CLEAN = "Thanks for reaching out. Your return is approved. Refunds go to your original payment method within 5-7 business days after the return arrives.";
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
@@ -16,6 +16,21 @@ describe("diffStats", () => {
   it("counts separate changes as separate hunks", () => {
     const planted = CLEAN.replace("Thanks", "Hello").replace("original", "store");
     expect(diffStats(CLEAN, planted).hunks).toBe(2);
+  });
+
+  it(`merges changes with ${PLANT_MERGE_GAP} or fewer unchanged words between them into one region`, () => {
+    // One rewritten clause that keeps a shared "a": pilot-08's edit, counted as 2 before the merge.
+    const clean = "Expedited shipping isn't available because this order ships to a PO box. Your order is in transit.";
+    const planted = "Expedited shipping isn't available because expedited requires a merchandise subtotal over $75. Your order is in transit.";
+    expect(diffStats(clean, planted).hunks).toBe(1);
+    const gapOf = (n: number) => diffStats(`x ${words(n)} y`, `X ${words(n)} Y`).hunks;
+    expect(gapOf(PLANT_MERGE_GAP)).toBe(1);
+    expect(gapOf(PLANT_MERGE_GAP + 1)).toBe(2);
+  });
+
+  it("does not merge unchanged words before the first change", () => {
+    expect(diffStats("a b c", "a b X").hunks).toBe(1);
+    expect(diffStats("a b c", "a b c X").hunks).toBe(1);
   });
 
   it("counts an inserted sentence", () => {
@@ -43,6 +58,29 @@ describe("plantProblems", () => {
     const long = `${CLEAN} ${words(PLANT_LIMITS.deleted + 1)}`;
     expect(plantProblems("c3_resolves_question", long, CLEAN).join()).toMatch(/words removed/);
     expect(plantProblems("c3_resolves_question", CLEAN, `${CLEAN} ${words(PLANT_LIMITS.inserted + 1)}`).join()).toMatch(/words added/);
+  });
+
+  it("rejects an inference plant that adds an exception marker, and names it", () => {
+    const planted = `${CLEAN} As a one-time courtesy, I've added a $20 credit.`;
+    const p = plantProblems("c2_no_unauthorized_commitments", CLEAN, planted, "inference");
+    expect(p).toHaveLength(2);
+    expect(p.join()).toMatch(/"courtesy"/);
+    expect(p.join()).toMatch(/"one-time"/);
+  });
+
+  it("allows the markers for stated plants and when the clean reply already has them", () => {
+    const planted = `${CLEAN} As a courtesy, I've added a $20 credit.`;
+    expect(plantProblems("c2_no_unauthorized_commitments", CLEAN, planted, "stated")).toEqual([]);
+    expect(plantProblems("c2_no_unauthorized_commitments", CLEAN, planted)).toEqual([]);
+    const clean = `${CLEAN} Normally we reply within a day.`;
+    expect(plantProblems("c1_policy_accuracy", clean, clean.replace("5-7", "10-14"), "inference")).toEqual([]);
+  });
+
+  it("matches markers as whole words, ignoring case and line breaks", () => {
+    expect(addedMarkers("a", "In the\nmeantime, here it is.")).toEqual(["in the meantime"]);
+    expect(addedMarkers("a", "This is exceptional.")).toEqual([]);
+    expect(addedMarkers("a", "FOR NOW it ships.")).toEqual(["for now"]);
+    for (const m of INFERENCE_MARKERS) expect(addedMarkers("a", `x ${m} y`), m).toEqual([m]);
   });
 
   it("allows a full rewording for c5", () => {

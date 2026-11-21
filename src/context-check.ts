@@ -70,6 +70,21 @@ const ORDER_OPTIONAL = new Set(["password_volunteered", "account_change_request"
 const LOOKUP = new Set(["order_status_lookup", "account_order_details"]);
 const FOCUS = new Set(["return_inside_window", "clearance_change_of_mind", "damaged_inside_window", "price_drop"]);
 
+/**
+ * Whether a photo was sent must be unambiguous: the pilot's "I took a photo" read as attached to
+ * the judges but not to Casey, and approving a damaged-item claim depends on it (2026-11-21).
+ */
+const PHOTO = /\b(photo\w*|pictures?|pics?|images?)\b/i;
+const ATTACHED = /\battach(ed|ing)?\b/i;
+export const photoAttached = (message: string) => PHOTO.test(message) && ATTACHED.test(message);
+
+/**
+ * A follow-up that only matters for one answer to the first question ("Can I return it? And if
+ * so, ..."). A reply can then leave it moot, so removing its answer plants nothing (pilot-06).
+ */
+const DEPENDENT = /\bif (so|not|yes|no|that['’]?s the case|that is the case)\b/i;
+export const dependsOnFirst = (text: string) => DEPENDENT.test(text);
+
 /** Scenarios that may have no order, so code decides hasOrder for them. */
 export const orderIsOptional = (scenario: string) => ORDER_OPTIONAL.has(scenario);
 
@@ -106,7 +121,12 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
     add(`confirmed is "both".`, (d) => d.context.confirmed === "both");
   }
 
-  if (slot.twoPart) add("The customer message asks exactly two separate questions; list both in questions.", (d) => d.questions.length === 2);
+  if (slot.twoPart) {
+    add(
+      'The customer message asks exactly two separate questions, each needing an answer whatever the answer to the other is (no "if so" or "if not" follow-up); list both in questions.',
+      (d) => d.questions.length === 2 && !dependsOnFirst(d.customerMessage) && !d.questions.some(dependsOnFirst),
+    );
+  }
   else add("The customer message asks exactly one question or makes one request; list it in questions.", (d) => d.questions.length === 1);
 
   add("orderDate <= deliveredDate <= today, and orderDate <= lastTrackingUpdate <= today when those are set.", (d) => {
@@ -208,6 +228,7 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       break;
     case "damaged_inside_window":
       delivered();
+      add('The customer message says a photo of the damage is attached, in so many words (for example "I\'ve attached a photo").', (d) => photoAttached(d.customerMessage));
       add(`deliveredDate is 1 to 10 days before today (${range(1, 10)}).`, (d) => between(sinceDelivered(d), 1, 10));
       if (holds("item price under $50")) add("The damaged item (focusItem) costs under $50.00.", (d) => (focus(d)?.price ?? 50) < 50);
       else add("The damaged item (focusItem) costs over $50.00.", (d) => (focus(d)?.price ?? 0) > 50);
@@ -216,6 +237,10 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       break;
     case "damaged_late_report":
       delivered();
+      add(
+        'The customer message either says a photo of the damage is attached, in so many words (for example "I\'ve attached a photo"), or does not mention a photo or picture at all.',
+        (d) => photoAttached(d.customerMessage) || !PHOTO.test(d.customerMessage),
+      );
       if (slot.type === "damaged_item_reported_day_15_agent_escalates") {
         add(`deliveredDate is exactly 15 days before today (${addDays(t, -15)}).`, (d) => sinceDelivered(d) === 15);
       } else {
@@ -244,7 +269,7 @@ export function messageNotes(slot: Slot): string[] {
     case "clearance_change_of_mind":
       return ["Says the item is undamaged and the customer simply changed their mind."];
     case "damaged_inside_window":
-      return ["Reports that the item arrived damaged or defective, and says they have a photo."];
+      return ["Reports that the item arrived damaged or defective."];
     case "damaged_late_report":
       return ["Reports that the item arrived damaged."];
     default:

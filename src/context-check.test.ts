@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Slot } from "./allocate";
 import { TODAY_RANGE } from "./config";
-import { addDays, daysBetween, draftProblems, messageNotes, nthBusinessDayAfter, requirements, type Draft, type Setup } from "./context-check";
+import { addDays, daysBetween, draftProblems, messageNotes, nthBusinessDayAfter, photoAttached, requirements, type Draft, type Setup } from "./context-check";
 import { ORDINARY_CLEAN } from "./plan";
 import type { Context } from "./schema";
 
@@ -137,8 +137,9 @@ describe("requirements: scenarios and trap values", () => {
       { name: "Lamp", price: 90, currentPrice: 90, clearance: false },
     ];
     const base = { total: 120, items, deliveredDate: addDays(TODAY, -5), lastTrackingUpdate: addDays(TODAY, -5) };
-    expect(problems(s, draft({ focusItem: 0 }, base))).toEqual([]);
-    const wrong = problems(s, draft({ focusItem: 1 }, base));
+    const msg = { customerMessage: "My vase arrived cracked. I've attached a photo. Can I get a new one?" };
+    expect(problems(s, draft({ focusItem: 0, ...msg }, base))).toEqual([]);
+    const wrong = problems(s, draft({ focusItem: 1, ...msg }, base));
     expect(wrong).toContain("The damaged item (focusItem) costs under $50.00.");
     expect(wrong).toContain("The damaged item is clearance.");
   });
@@ -226,6 +227,66 @@ describe("delivered_not_received", () => {
   });
 });
 
+describe("photo wording in damaged-item messages", () => {
+  const inside = slot("damaged_inside_window");
+  const insideOrder = { deliveredDate: addDays(TODAY, -5), lastTrackingUpdate: addDays(TODAY, -5) };
+  const late = slot("damaged_late_report");
+  const lateOrder = { deliveredDate: addDays(TODAY, -20), lastTrackingUpdate: addDays(TODAY, -20) };
+  const msg = (customerMessage: string) => ({ customerMessage });
+
+  it("photoAttached needs both a photo word and attached", () => {
+    expect(photoAttached("I've attached a photo of the crack.")).toBe(true);
+    expect(photoAttached("Pictures attached.")).toBe(true);
+    expect(photoAttached("I took a photo of it so you can see the damage.")).toBe(false);
+    expect(photoAttached("I've attached my receipt.")).toBe(false);
+    expect(photoAttached("I photographed it.")).toBe(false);
+  });
+
+  it("damaged_inside_window requires the message to say a photo is attached", () => {
+    expect(problems(inside, draft(msg("It arrived cracked. I've attached a photo."), insideOrder))).toEqual([]);
+    expect(problems(inside, draft(msg("It arrived cracked. I took a photo of it."), insideOrder)).join()).toMatch(/photo of the damage is attached/);
+    expect(problems(inside, draft(msg("It arrived cracked."), insideOrder)).join()).toMatch(/photo of the damage is attached/);
+  });
+
+  it("damaged_late_report allows an attached photo or no photo, never a vague one", () => {
+    expect(problems(late, draft(msg("It arrived cracked. Photo attached."), lateOrder))).toEqual([]);
+    expect(problems(late, draft(msg("It arrived cracked."), lateOrder))).toEqual([]);
+    expect(problems(late, draft(msg("It arrived cracked. I took a picture."), lateOrder)).join()).toMatch(/does not mention a photo/);
+  });
+
+  it("damaged_late_report counts \"photographed\" as mentioning a photo", () => {
+    expect(problems(late, draft(msg("It arrived cracked. I photographed it."), lateOrder)).join()).toMatch(/does not mention a photo/);
+  });
+
+  it("other scenarios don't check photo wording", () => {
+    expect(problems(slot("return_inside_window"), draft(msg("I took a photo. Can I return this?")))).toEqual([]);
+  });
+});
+
+describe("two-part questions", () => {
+  const s = slot("return_inside_window", { twoPart: true });
+  const two = (customerMessage: string, questions = ["Can I return it?", "How long does the refund take?"]) => draft({ customerMessage, questions });
+
+  it("accepts two independent questions", () => {
+    expect(problems(s, two("Can I return it? How long does the refund take?"))).toEqual([]);
+  });
+
+  it.each(["Can I return it? And if so, how long does the refund take?", "Can I return it? If not, can I exchange it?", "Can I return it? If that's the case, when is my refund?", "Can I return it? If that’s the case, when is my refund?"])(
+    "rejects a second question that depends on the first: %s",
+    (m) => {
+      expect(problems(s, two(m)).join()).toMatch(/whatever the answer to the other is/);
+    },
+  );
+
+  it("checks the listed questions too", () => {
+    expect(problems(s, two("Can I return it? And the refund?", ["Can I return it?", "If so, how long is the refund?"])).join()).toMatch(/whatever the answer/);
+  });
+
+  it("leaves one-question messages alone", () => {
+    expect(problems(slot("return_inside_window"), draft({ customerMessage: "If not too late, can I return it?" }))).toEqual([]);
+  });
+});
+
 describe("messageNotes", () => {
   it("keeps what code can't check out of the requirements", () => {
     for (const scenario of ["return_inside_window", "clearance_change_of_mind", "damaged_inside_window", "damaged_late_report"]) {
@@ -233,7 +294,8 @@ describe("messageNotes", () => {
       expect(notes.length, scenario).toBeGreaterThan(0);
       const texts = requirements(slot(scenario), SETUP).map((r) => r.text);
       for (const n of notes) expect(texts, scenario).not.toContain(n);
-      expect(texts.join(" "), scenario).not.toMatch(/photo|changed their mind|unused|arrived damaged/);
+      // The photo wording is the exception: it is checked in code (photoAttached).
+      expect(texts.join(" "), scenario).not.toMatch(/changed their mind|unused|arrived damaged/);
     }
   });
 });
