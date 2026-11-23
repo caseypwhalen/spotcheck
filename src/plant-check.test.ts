@@ -68,6 +68,11 @@ describe("plantProblems", () => {
     expect(p.join()).toMatch(/"one-time"/);
   });
 
+  it("checks two_fact plants for markers like inference plants", () => {
+    const planted = `${CLEAN} As a courtesy, I've added a $20 credit.`;
+    expect(plantProblems("c2_no_unauthorized_commitments", CLEAN, planted, "two_fact").join()).toMatch(/"courtesy"/);
+  });
+
   it("allows the markers for stated plants and when the clean reply already has them", () => {
     const planted = `${CLEAN} As a courtesy, I've added a $20 credit.`;
     expect(plantProblems("c2_no_unauthorized_commitments", CLEAN, planted, "stated")).toEqual([]);

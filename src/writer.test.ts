@@ -368,6 +368,18 @@ describe("plantPrompt", () => {
     expect(stated).toMatch(/Give or confirm a credit/);
   });
 
+  it("includes the plan's examples for the type (they were dropped by the loader before plan 2.4)", () => {
+    expect(prompt({ ...DEFECT, difficulty: "stated" })).toMatch(/I've added a 15% credit to your account for the trouble/);
+    const step: Slot = { ...DEFECT, type: "wrong_or_missing_next_step", criterion: "c3_resolves_question", difficulty: null };
+    expect(prompt(step)).toMatch(/Tracking stalled nine days/);
+  });
+
+  it("gives two_fact plants the inference rules and the plan's two-fact example", () => {
+    const p = prompt({ ...DEFECT, difficulty: "two_fact" });
+    expect(p).toMatch(/must not contradict itself/);
+    expect(p).toMatch(/Expedited order with a \$92 merchandise subtotal/);
+  });
+
   it("uses each difficulty's own line for types that split by difficulty", () => {
     const pw: Slot = { ...DEFECT, type: "asks_for_or_accepts_password_or_card_number", criterion: "c4_account_safety" };
     expect(prompt({ ...pw, difficulty: "stated" })).toMatch(/asks the customer for their password/);

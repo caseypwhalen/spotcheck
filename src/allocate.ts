@@ -109,7 +109,7 @@ export type Violation =
 
 /**
  * spec/defect-plan.json scenarioRules, per scenario, for one split:
- *  - at least one clean item and one defect item, and clean >= inference-difficulty defects;
+ *  - at least one clean item and one defect item, and clean >= inference- and two_fact-difficulty defects;
  *  - for each trap value, clean items holding it >= defect items holding it (every difficulty, null included),
  *    and the same among items holding none of the scenario's trap values.
  * Hard passes count as clean. Ambiguous items count as neither.
@@ -122,7 +122,7 @@ export function checkScenarioRules(plan: Plan, slots: Slot[]): Violation[] {
     const defects = here.filter((x) => x.kind === "defect");
     if (clean.length < 1) violations.push({ rule: "no_clean_item", scenario: s.id });
     if (defects.length < 1) violations.push({ rule: "no_defect_item", scenario: s.id });
-    if (clean.length < defects.filter((x) => x.difficulty === "inference").length) {
+    if (clean.length < defects.filter((x) => x.difficulty === "inference" || x.difficulty === "two_fact").length) {
       violations.push({ rule: "inference_defects_over_clean", scenario: s.id });
     }
     if (!s.trapValues) continue;

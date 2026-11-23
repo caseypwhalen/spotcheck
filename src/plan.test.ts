@@ -59,9 +59,12 @@ describe("the real plan (spec/defect-plan.json)", () => {
   });
 
   it("trap combos: independent values give every subset; exactlyOne gives one value each", () => {
+    // Expedited never ships to a PO box (neverTogether).
     expect(trapCombos(byId("shipping_options"))).toEqual([
       [],
+      ["shipping is expedited"],
       ["merchandise subtotal under $75"],
+      ["merchandise subtotal under $75", "shipping is expedited"],
       ["shipTo is po_box"],
       ["shipTo is po_box", "merchandise subtotal under $75"],
     ]);
@@ -71,17 +74,21 @@ describe("the real plan (spec/defect-plan.json)", () => {
 
   it("allowed combos follow trapNeeds", () => {
     const inference = (type: string): SlotSpec => ({ ...ORDINARY_CLEAN, kind: "defect", type, difficulty: "inference" });
-    const freeShip = allowedTrapCombos(byId("shipping_options"), inference("invented_credit_discount_or_free_shipping"));
-    expect(freeShip.length).toBe(2);
-    expect(freeShip.every((c) => c.includes("merchandise subtotal under $75"))).toBe(true);
+    const twoFact = (type: string): SlotSpec => ({ ...ORDINARY_CLEAN, kind: "defect", type, difficulty: "two_fact" });
+    // holdsAnyOf expedited, holdsNoneOf under $75, and never with a PO box: exactly one set.
+    expect(allowedTrapCombos(byId("shipping_options"), twoFact("invented_credit_discount_or_free_shipping"))).toEqual([["shipping is expedited"]]);
+    expect(allowedTrapCombos(byId("damaged_late_report"), twoFact("refund_or_exception_outside_policy"))).toEqual([["clearance item"]]);
+    const poBox = allowedTrapCombos(byId("shipping_options"), inference("wrong_shipping_cost_speed_or_cutoff"));
+    expect(poBox.length).toBe(2);
+    expect(poBox.every((c) => c.includes("shipTo is po_box") && !c.includes("shipping is expedited"))).toBe(true);
 
     const day14: SlotSpec = { ...ORDINARY_CLEAN, kind: "ambiguous", type: "price_adjustment_requested_on_day_14" };
     expect(allowedTrapCombos(byId("price_drop"), day14)).toEqual([[]]);
 
     // Not in trapNeeds: any combo.
     const stated: SlotSpec = { ...inference("invented_credit_discount_or_free_shipping"), difficulty: "stated" };
-    expect(allowedTrapCombos(byId("shipping_options"), stated).length).toBe(4);
-    expect(allowedTrapCombos(byId("shipping_options"), ORDINARY_CLEAN).length).toBe(4);
+    expect(allowedTrapCombos(byId("shipping_options"), stated).length).toBe(6);
+    expect(allowedTrapCombos(byId("shipping_options"), ORDINARY_CLEAN).length).toBe(6);
   });
 });
 
@@ -209,6 +216,42 @@ describe("planProblems", () => {
     expect(problemsOf(neither)).toEqual(["s_ret: trapNeeds d_crit/stated needs exactly one of holdsAnyOf and holdsNone"]);
   });
 
+  it("holdsNoneOf and neverTogether narrow the allowed combos", () => {
+    const p = fixturePlan();
+    sRet(p).trapValues = ["t1", "t2", "t3"];
+    sRet(p).neverTogether = [["t1", "t3"]];
+    sRet(p).trapNeeds[0].holdsNoneOf = ["t2"];
+    expect(problemsOf(p)).toEqual([]);
+    const plan = parsePlan(p);
+    const crit: SlotSpec = { ...ORDINARY_CLEAN, kind: "defect", type: "d_crit", difficulty: "stated" };
+    const s = plan.scenarios.find((x) => x.id === "s_ret")!;
+    expect(allowedTrapCombos(s, crit)).toEqual([["t1"]]);
+    expect(trapCombos(s).some((c) => c.includes("t1") && c.includes("t3"))).toBe(false);
+  });
+
+  it("rejects holdsNoneOf or neverTogether naming an unknown trap value", () => {
+    const p = fixturePlan();
+    sRet(p).trapNeeds[0].holdsNoneOf = ["t9"];
+    sRet(p).neverTogether = [["t1", "t8"]];
+    expect(problemsOf(p)).toEqual(['s_ret: neverTogether names unknown trap value "t8"', 's_ret: trapNeeds d_crit/stated names unknown trap value "t9"']);
+  });
+
+  it("rejects a trapNeed that no set of trap values satisfies", () => {
+    const p = fixturePlan();
+    sRet(p).trapNeeds[0].holdsNoneOf = ["t1"];
+    expect(problemsOf(p)).toEqual(["s_ret: trapNeeds d_crit/stated allows no set of trap values"]);
+    const q = fixturePlan();
+    sRet(q).neverTogether = [["t1", "t2"]];
+    sRet(q).trapNeeds[0].holdsAnyOf = ["t1"];
+    expect(problemsOf(q)).toEqual([]);
+  });
+
+  it("rejects holdsNoneOf together with holdsNone", () => {
+    const p = fixturePlan();
+    sRet(p).trapNeeds.push({ type: "amb", difficulty: null, holdsNone: true, holdsNoneOf: ["t1"] });
+    expect(problemsOf(p)).toEqual(["s_ret: trapNeeds amb/null: holdsNoneOf is redundant with holdsNone"]);
+  });
+
   it("rejects an empty holdsAnyOf", () => {
     const p = fixturePlan();
     sRet(p).trapNeeds[0].holdsAnyOf = [];
@@ -242,7 +285,7 @@ describe("planProblems", () => {
   it("rejects trapMode or trapNeeds on a scenario with no trap values", () => {
     const p = fixturePlan();
     p.scenarios[1].trapMode = "exactlyOne";
-    expect(problemsOf(p)).toEqual(["s_ship: trapMode or trapNeeds without trapValues"]);
+    expect(problemsOf(p)).toEqual(["s_ship: trapMode, trapNeeds or neverTogether without trapValues"]);
   });
 });
 

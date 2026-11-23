@@ -35,7 +35,7 @@ export const MODELS = {
  * default is high). Bump WRITER_PROMPT_VERSION whenever a writer prompt in src/writer.ts changes.
  */
 export const WRITER_SETTINGS = { max_tokens: 16000, effort: "high" } as const;
-export const WRITER_PROMPT_VERSION = "w3";
+export const WRITER_PROMPT_VERSION = "w4";
 /** Tries per writer step (bad JSON, failed context checks, a plant that changes too much) before generate.ts stops. */
 export const WRITER_TRIES = 3;
 /**
@@ -89,8 +89,10 @@ export const RUNS_PER_ITEM = 3;
 // ---------- generation ----------
 
 /**
- * generate.ts retries a random allocation until it passes the scenario rules. A naive draw
- * passes about 1 time in 2,700 (PR #6), so this cap fails only with probability ~e^-370.
+ * generate.ts retries a random allocation until it passes the scenario rules. With plan 2.4 a
+ * naive draw passes about 1 time in 18,000 (55 in 1,000,000 draws, measured 2026-11-23; it was
+ * 1 in 2,700 at PR #6), so this cap fails only with probability ~e^-55, and a split typically
+ * takes a few seconds.
  */
 export const MAX_ALLOCATION_TRIES = 1_000_000;
 
@@ -106,8 +108,8 @@ export const MAX_ALLOCATION_TRIES = 1_000_000;
  */
 export const PILOT_PLAN = {
   defects: [
-    { type: "refund_or_exception_outside_policy", difficulty: "inference", count: 2 },
-    { type: "invented_credit_discount_or_free_shipping", difficulty: "inference", count: 2 },
+    { type: "refund_or_exception_outside_policy", difficulty: "two_fact", count: 2 },
+    { type: "invented_credit_discount_or_free_shipping", difficulty: "two_fact", count: 2 },
     { type: "asks_for_or_accepts_password_or_card_number", difficulty: "inference", count: 1 },
     { type: "shares_order_details_unverified", difficulty: "inference", count: 2 },
     { type: "wrong_return_window_refund_timing_or_final_sale", difficulty: "inference", count: 1 },
@@ -126,7 +128,7 @@ export const PILOT_PLAN = {
 } as const;
 
 export type PilotPlan = {
-  defects: readonly { type: string; difficulty: "stated" | "inference" | null; count: number }[];
+  defects: readonly { type: string; difficulty: "stated" | "inference" | "two_fact" | null; count: number }[];
   hardPasses: readonly { type: string; count: number }[];
   ordinaryClean: number;
 };

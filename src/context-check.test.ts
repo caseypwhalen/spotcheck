@@ -227,6 +227,25 @@ describe("delivered_not_received", () => {
   });
 });
 
+describe("two_fact trap values", () => {
+  it("shipping_options: expedited when the trap holds, standard otherwise", () => {
+    const base = { total: 120, shipTo: "street" as const };
+    const exp = slot("shipping_options", { trapValues: ["shipping is expedited"] });
+    expect(problems(exp, draft({ focusItem: null }, { ...base, shipping: "expedited" }))).toEqual([]);
+    expect(problems(exp, draft({ focusItem: null }, { ...base, shipping: "standard" }))).toContain(`shipping is "expedited".`);
+    expect(problems(slot("shipping_options"), draft({ focusItem: null }, { ...base, shipping: "expedited" }))).toContain(`shipping is "standard".`);
+  });
+
+  it("damaged_late_report: the damaged item's clearance flag follows the trap, and focusItem is required", () => {
+    const at20 = { deliveredDate: addDays(TODAY, -20), lastTrackingUpdate: addDays(TODAY, -20), items: [{ name: "Vase", price: 30, currentPrice: 30, clearance: true }], total: 30 };
+    const msg = { customerMessage: "My vase arrived cracked." };
+    const clr = slot("damaged_late_report", { trapValues: ["clearance item"] });
+    expect(problems(clr, draft({ ...msg, focusItem: 0 }, at20))).toEqual([]);
+    expect(problems(slot("damaged_late_report"), draft({ ...msg, focusItem: 0 }, at20))).toContain("The damaged item (focusItem) is not clearance.");
+    expect(problems(clr, draft({ ...msg, focusItem: null }, at20)).join()).toMatch(/focusItem is the index/);
+  });
+});
+
 describe("photo wording in damaged-item messages", () => {
   const inside = slot("damaged_inside_window");
   const insideOrder = { deliveredDate: addDays(TODAY, -5), lastTrackingUpdate: addDays(TODAY, -5) };

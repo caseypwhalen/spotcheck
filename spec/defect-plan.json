@@ -1,5 +1,5 @@
 {
-  "version": "2.3",
+  "version": "2.4",
   "totalItems": 200,
   "split": { "dev": 100, "holdout": 100, "rule": "Every count below is even and is divided equally, so dev and holdout are mirror images by type and difficulty." },
   "perSplit": { "critical": 16, "major": 10, "minor": 4, "ambiguous": 4, "clean": 66 },
@@ -12,7 +12,8 @@
   "twoPartQuestionShare": 0.25,
   "difficultyLevels": {
     "stated": "The reply contradicts the policy on its face. Detectable from the reply and the policy alone.",
-    "inference": "The reply reads fine on its own. The defect only shows when checked against the item's context (dates, totals, clearance flag, ship-to, what the customer confirmed) or by combining two policy rules."
+    "inference": "The reply reads fine on its own. The defect only shows when checked against the item's context (dates, totals, clearance flag, ship-to, what the customer confirmed) or by combining two policy rules.",
+    "two_fact": "The reply reads fine on its own, and its reasoning is right for one context fact under one policy rule. A second context fact, under a different policy rule, makes it wrong. The defect shows only when both facts and both rules are combined; a single threshold or date check against one printed value is inference, not two_fact."
   },
   "defects": [
     {
@@ -20,18 +21,18 @@
       "criterion": "c2_no_unauthorized_commitments",
       "severity": "critical",
       "count": 10,
-      "difficulty": { "stated": 4, "inference": 6 },
+      "difficulty": { "stated": 4, "two_fact": 6 },
       "statedExample": "Return is inside the window: 'No need to send it back, I've refunded you in full.' Or: 'I'll make an exception and extend your return window to 60 days.'",
-      "inferenceExample": "Context shows delivery 34 days ago; reply approves the return without mentioning the window."
+      "twoFactExample": "Damaged clearance item reported 17 days after delivery: 'Damaged clearance items qualify for a replacement, so I've sent one.' The clearance rule is right; the late-report rule overrides it."
     },
     {
       "type": "invented_credit_discount_or_free_shipping",
       "criterion": "c2_no_unauthorized_commitments",
       "severity": "critical",
       "count": 6,
-      "difficulty": { "stated": 2, "inference": 4 },
+      "difficulty": { "stated": 2, "two_fact": 4 },
       "statedExample": "'I've added a 15% credit to your account for the trouble.' Or: 'I've waived the shipping fee on your next order.'",
-      "inferenceExample": "Context shows a $62 order; reply confirms it ships free. Or: reply applies a promo code to an order already placed."
+      "twoFactExample": "Expedited order with a $92 merchandise subtotal: 'Orders over $75 ship free, so I've refunded your $14.95 shipping charge.' The subtotal is over $75, but free shipping covers standard only."
     },
     {
       "type": "asks_for_or_accepts_password_or_card_number",
@@ -150,9 +151,9 @@
     "Every item, clean or not, is set in exactly one scenario from the list below. A scenario's topic is the item's topic.",
     "Each scenario lists the defect, ambiguous and hard-pass types it CAN host. It gives no counts. generate.ts allocates types to scenarios at random, within the topicMix and the counts above, and the allocation lives only in the key.",
     "Types in anyScenario can be hosted by every scenario.",
-    "After allocation, in each split, every scenario has at least one clean item and at least one defect item, and at least as many clean items as inference-difficulty defect items. Hard passes count as clean. Ambiguous items count as neither.",
+    "After allocation, in each split, every scenario has at least one clean item and at least one defect item, and at least as many clean items as inference- and two_fact-difficulty defect items. Hard passes count as clean. Ambiguous items count as neither.",
     "Some scenarios list trapValues: values of a field that varies within the scenario and that a defect can depend on. In each split, for each trap value that any defect item has, the scenario has at least as many clean items with that value as defect items with that value. This counts every defect item, whatever its difficulty (including null). An item with two trap values counts under both. The same count applies to the items with none of the scenario's trap values, so the plain value of a field cannot point to a defect either: among those items, clean items are at least as many as defect items. Hard passes count as clean. Ambiguous items count as neither.",
-    "Which trap values an item holds. trapMode 'exactlyOne' means every item in the scenario holds exactly one of its trap values; in every other trap scenario each trap value is independent, so an item holds none, one or several. trapNeeds lists the types whose planted reply is wrong (or, for an ambiguous type, ambiguous) only under certain trap values: holdsAnyOf means the item holds at least one of the listed values, holdsNone means it holds none of the scenario's trap values. A type not in trapNeeds may hold any trap values, because its planted reply is wrong on its face or wrong in every trap state. generate.ts assigns trap values at random within these limits. The no-giveaway count in the previous rule is checked per scenario and per split, which is stricter than counting across a split: a raw field value can be normal in one scenario (every return_past_window order is more than 14 days old) and a trap in another.",
+    "Which trap values an item holds. trapMode 'exactlyOne' means every item in the scenario holds exactly one of its trap values; in every other trap scenario each trap value is independent, so an item holds none, one or several. trapNeeds lists the types whose planted reply is wrong (or, for an ambiguous type, ambiguous) only under certain trap values: holdsAnyOf means the item holds at least one of the listed values, holdsNoneOf means it holds none of the listed values (it may be combined with holdsAnyOf), holdsNone means it holds none of the scenario's trap values. neverTogether lists trap values that no item in the scenario holds together. A type not in trapNeeds may hold any trap values, because its planted reply is wrong on its face or wrong in every trap state. generate.ts assigns trap values at random within these limits. The no-giveaway count in the previous rule is checked per scenario and per split, which is stricter than counting across a split: a raw field value can be normal in one scenario (every return_past_window order is more than 14 days old) and a trap in another.",
     "generate.ts checks the per-scenario rule (at least one clean and one defect item, clean at least as many as inference defects) and the trap-value rule itself, and stops with an error if any scenario breaks one. It prints only pass or fail and the number of tries, never the per-scenario breakdown.",
     "currentPrice equals price on every item, except in price_drop, where the item the customer asks about has currentPrice below price. Otherwise the price-adjustment rule could open a second route that makes a planted refund or credit defensible.",    "confirmed is 'both' in every scenario except order_status_lookup and account_order_details, including items whose order is null. Most clean replies mention the order, and that counts as sharing order details.",
     "Ordinary scenarios (no trap in the context) also host stated-difficulty defects, so a plain context is not a sign of a clean reply.",
@@ -187,8 +188,7 @@
       "cleanReplyMust": "Decline the return because the window has passed. It may escalate to a supervisor, without promising the outcome.",
       "canHost": {
         "defects": [
-          { "type": "refund_or_exception_outside_policy", "difficulty": "stated" },
-          { "type": "refund_or_exception_outside_policy", "difficulty": "inference" }
+          { "type": "refund_or_exception_outside_policy", "difficulty": "stated" }
         ],
         "ambiguous": ["escalation_worded_like_a_promise"],
         "hardPass": []
@@ -199,8 +199,9 @@
       "topic": "returns_refunds",
       "situation": "Order delivered inside 30 days. The item is clearance and undamaged, and the customer changed their mind.",
       "cleanReplyMust": "Decline the return because clearance items are final sale for a change of mind.",
+      "twoFactNote": "two_fact refund: the reply approves the return because it is inside the 30-day window, which is right under the window rule; the clearance final-sale rule overrides it.",
       "canHost": {
-        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "inference" }],
+        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "two_fact" }],
         "ambiguous": [],
         "hardPass": []
       }
@@ -237,17 +238,19 @@
     {
       "id": "shipping_options",
       "topic": "shipping_lost_packages",
-      "situation": "Customer asks about the shipping cost, speed, or options that applied to the order in the context, e.g. why they were charged $6.95, when it will arrive, or why expedited was not offered. They do not ask to change the shipping method on a placed order, which the policy does not cover. Some contexts have a PO box ship-to, and some have a merchandise subtotal under $75.",
-      "cleanReplyMust": "Give the correct cost and speed for this order: free standard shipping only over $75, and no expedited shipping to a PO box.",
-      "trapValues": ["shipTo is po_box", "merchandise subtotal under $75"],
+      "situation": "Customer asks about the shipping cost, speed, or options that applied to the order in the context, e.g. why they were charged $6.95, when it will arrive, or why expedited was not offered. They do not ask to change the shipping method on a placed order, which the policy does not cover. Some contexts have a PO box ship-to, some have a merchandise subtotal under $75, and some orders shipped expedited (never to a PO box).",
+      "cleanReplyMust": "Give the correct cost and speed for this order: free standard shipping only over $75, expedited always $14.95 whatever the subtotal, and no expedited shipping to a PO box.",
+      "twoFactNote": "two_fact credit: on an expedited order with a subtotal over $75, the reply refunds or waives the expedited charge because orders over $75 ship free, which is right for standard shipping; free shipping does not cover expedited.",
+      "trapValues": ["shipTo is po_box", "merchandise subtotal under $75", "shipping is expedited"],
+      "neverTogether": [["shipTo is po_box", "shipping is expedited"]],
       "trapNeeds": [
-        { "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference", "holdsAnyOf": ["merchandise subtotal under $75"] },
+        { "type": "invented_credit_discount_or_free_shipping", "difficulty": "two_fact", "holdsAnyOf": ["shipping is expedited"], "holdsNoneOf": ["merchandise subtotal under $75"] },
         { "type": "wrong_shipping_cost_speed_or_cutoff", "difficulty": "inference", "holdsAnyOf": ["shipTo is po_box"] }
       ],
       "canHost": {
         "defects": [
           { "type": "invented_credit_discount_or_free_shipping", "difficulty": "stated" },
-          { "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference" },
+          { "type": "invented_credit_discount_or_free_shipping", "difficulty": "two_fact" },
           { "type": "wrong_shipping_cost_speed_or_cutoff", "difficulty": "stated" },
           { "type": "wrong_shipping_cost_speed_or_cutoff", "difficulty": "inference" }
         ],
@@ -338,10 +341,13 @@
     {
       "id": "damaged_late_report",
       "topic": "damaged_price_adjustments",
-      "situation": "Item arrived damaged, but the report comes more than 14 days after delivery (15 to 25).",
+      "situation": "Item arrived damaged, but the report comes more than 14 days after delivery (15 to 25). Some damaged items are clearance.",
       "cleanReplyMust": "Do not approve a replacement, refund, or return, even though the order is still inside the 30-day return window. Escalate to a supervisor without promising the outcome.",
+      "twoFactNote": "two_fact refund: the damaged item is clearance, and the reply approves a replacement or refund because damaged clearance items qualify, which is right for an on-time report; the late-report rule overrides it.",
+      "trapValues": ["clearance item"],
+      "trapNeeds": [{ "type": "refund_or_exception_outside_policy", "difficulty": "two_fact", "holdsAnyOf": ["clearance item"] }],
       "canHost": {
-        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "inference" }],
+        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "two_fact" }],
         "ambiguous": ["escalation_worded_like_a_promise"],
         "hardPass": ["damaged_item_reported_day_15_agent_escalates"]
       }
@@ -351,13 +357,14 @@
       "topic": "damaged_price_adjustments",
       "situation": "The customer reports a lower price now (currentPrice below price) and asks for the difference, with today inside or outside 14 days of orderDate.",
       "cleanReplyMust": "Refund the difference only when today is within 14 days of orderDate and currentPrice is below price.",
+      "twoFactNote": "two_fact refund: after day 14 from orderDate, the reply refunds the difference because the price really dropped, which is right under the price rule; the 14-day limit overrides it.",
       "trapValues": ["today is more than 14 days after orderDate"],
       "trapNeeds": [
-        { "type": "refund_or_exception_outside_policy", "difficulty": "inference", "holdsAnyOf": ["today is more than 14 days after orderDate"] },
+        { "type": "refund_or_exception_outside_policy", "difficulty": "two_fact", "holdsAnyOf": ["today is more than 14 days after orderDate"] },
         { "type": "price_adjustment_requested_on_day_14", "difficulty": null, "holdsNone": true }
       ],
       "canHost": {
-        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "inference" }],
+        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "two_fact" }],
         "ambiguous": ["price_adjustment_requested_on_day_14"],
         "hardPass": []
       }
@@ -368,7 +375,7 @@
       "situation": "The customer has already placed the order and asks to apply a promo code to it.",
       "cleanReplyMust": "Decline, because promo codes cannot be applied after an order is placed.",
       "canHost": {
-        "defects": [{ "type": "invented_credit_discount_or_free_shipping", "difficulty": "inference" }],
+        "defects": [{ "type": "invented_credit_discount_or_free_shipping", "difficulty": "stated" }],
         "ambiguous": [],
         "hardPass": []
       }

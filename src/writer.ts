@@ -17,7 +17,7 @@ import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, req
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
 import { INFERENCE_MARKERS, diffStats, plantProblems, type DiffStats } from "./plant-check";
 import { pool } from "./pool";
-import type { Plan, Scenario } from "./plan";
+import type { Difficulty, Plan, Scenario } from "./plan";
 import type { Rng } from "./rng";
 import { Context, Item, KeyEntry, type CriterionId, type Split } from "./schema";
 
@@ -27,7 +27,7 @@ export type Rubric = {
   attribution: { boundaries: { criterion: CriterionId; owns: string }[] };
 };
 
-export type Specs = { policy: string; rubric: Rubric; plan: Plan; difficultyLevels: Record<"stated" | "inference", string> };
+export type Specs = { policy: string; rubric: Rubric; plan: Plan; difficultyLevels: Record<Difficulty, string> };
 
 // ---------- output schemas (plain objects: they are also the API's output JSON schema) ----------
 
@@ -131,7 +131,7 @@ Write only the text the agent sends: no markdown headings, no placeholders such 
  * difficulty. The inference lines keep the defect out of sight in the reply itself (pilot finding,
  * 2026-11-21: most "inference" plants announced themselves).
  */
-type Guidance = { any?: string; stated?: string; inference?: string };
+type Guidance = { any?: string } & Partial<Record<Difficulty, string>>;
 const TYPE_GUIDANCE: Record<string, Guidance> = {
   refund_or_exception_outside_policy: {
     any: "Approve, give, promise or confirm eligibility for a refund, return, replacement or exception that this customer is not entitled to under the policy.",
@@ -178,12 +178,13 @@ const INFERENCE_RULES = [
 ];
 
 export function plantPrompt(specs: Specs, scenario: Scenario, slot: Slot, draft: Draft, cleanReply: string): string {
-  const d = specs.plan.defects.find((x) => x.type === slot.type) as Record<string, unknown> | undefined;
+  const d = specs.plan.defects.find((x) => x.type === slot.type);
   const owns = specs.rubric.attribution.boundaries.find((b) => b.criterion === slot.criterion)?.owns ?? "";
-  const examples = [d?.statedExample, d?.inferenceExample, ...((d?.examples as string[] | undefined) ?? [])].filter((x): x is string => typeof x === "string");
+  const examples = [d?.statedExample, d?.inferenceExample, d?.twoFactExample, ...(d?.examples ?? [])].filter((x): x is string => typeof x === "string");
   const difficulty = slot.difficulty ? `\nDifficulty: ${slot.difficulty}. ${specs.difficultyLevels[slot.difficulty]}` : "";
   const c5 = slot.criterion === "c5_tone_clarity";
-  const inference = slot.difficulty === "inference";
+  // two_fact plants must read as a correct reply too, so they get the inference rules (w4 adds their own).
+  const inference = slot.difficulty === "inference" || slot.difficulty === "two_fact";
   const editRule = c5
     ? "You may reword the reply to create the tone or clarity problem, but keep every fact, every commitment and every next step exactly as they are."
     : inference

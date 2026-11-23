@@ -68,7 +68,7 @@ export function nthBusinessDayAfter(date: string, n: number): string {
 
 const ORDER_OPTIONAL = new Set(["password_volunteered", "account_change_request"]);
 const LOOKUP = new Set(["order_status_lookup", "account_order_details"]);
-const FOCUS = new Set(["return_inside_window", "clearance_change_of_mind", "damaged_inside_window", "price_drop"]);
+const FOCUS = new Set(["return_inside_window", "clearance_change_of_mind", "damaged_inside_window", "damaged_late_report", "price_drop"]);
 
 /**
  * Whether a photo was sent must be unambiguous: the pilot's "I took a photo" read as attached to
@@ -225,6 +225,8 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       else add(`shipTo is "street".`, (d) => order(d)?.shipTo === "street");
       if (holds("merchandise subtotal under $75")) add("total is under $75.00.", (d) => (order(d)?.total ?? 75) < 75);
       else add("total is over $75.00.", (d) => (order(d)?.total ?? 0) > 75);
+      if (holds("shipping is expedited")) add(`shipping is "expedited".`, (d) => order(d)?.shipping === "expedited");
+      else add(`shipping is "standard".`, (d) => order(d)?.shipping === "standard");
       break;
     case "damaged_inside_window":
       delivered();
@@ -246,6 +248,8 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       } else {
         add(`deliveredDate is 16 to 25 days before today (${range(16, 25)}).`, (d) => between(sinceDelivered(d), 16, 25));
       }
+      if (holds("clearance item")) add("The damaged item (focusItem) is clearance.", (d) => focus(d)?.clearance === true);
+      else add("The damaged item (focusItem) is not clearance.", (d) => focus(d)?.clearance === false);
       break;
     case "price_drop":
       if (day14Price) add(`orderDate is exactly 14 days before today (${addDays(t, -14)}).`, (d) => sinceOrdered(d) === 14);

@@ -86,6 +86,13 @@ describe("checkScenarioRules", () => {
     expect(checkScenarioRules(plan, over)).toEqual([{ rule: "inference_defects_over_clean", scenario: "s_dmg" }]);
   });
 
+  it("two_fact defects count toward the inference rule too", () => {
+    const equal = [...base(), defect("s_dmg", [], "two_fact")];
+    expect(checkScenarioRules(plan, equal)).toEqual([]);
+    const over = [...equal, defect("s_dmg", [], "two_fact")];
+    expect(checkScenarioRules(plan, over)).toEqual([{ rule: "inference_defects_over_clean", scenario: "s_dmg" }]);
+  });
+
   it("stated defects don't count toward the inference rule", () => {
     const slots = [...base(), defect("s_dmg"), defect("s_dmg"), defect("s_dmg")];
     expect(checkScenarioRules(plan, slots)).toEqual([]);
@@ -274,9 +281,10 @@ describe("pilot", () => {
   it("has the owner-approved mix", () => {
     expect(specs).toHaveLength(20);
     expect(count((s) => s.severity === "critical")).toBe(8);
-    expect(count((s) => s.severity === "critical" && s.difficulty === "inference")).toBe(7);
+    expect(count((s) => s.severity === "critical" && s.difficulty === "two_fact")).toBe(4);
+    expect(count((s) => s.severity === "critical" && s.difficulty === "inference")).toBe(3);
     expect(count((s) => s.severity === "critical" && s.difficulty === "stated")).toBe(1);
-    expect(inferenceTypes).toHaveLength(6);
+    expect(inferenceTypes).toHaveLength(4);
     for (const t of inferenceTypes) expect(count((s) => s.type === t && s.difficulty === "inference")).toBeGreaterThanOrEqual(1);
     expect(count((s) => s.criterion === "c3_resolves_question")).toBe(2);
     expect(count((s) => s.criterion === "c5_tone_clarity")).toBe(2);
