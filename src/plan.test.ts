@@ -258,6 +258,14 @@ describe("planProblems", () => {
     expect(problemsOf(p)).toEqual(["s_ret: trapNeeds amb/null: holdsNoneOf is redundant with holdsNone"]);
   });
 
+  it("rejects neverTogether on an exactlyOne scenario", () => {
+    const p = fixturePlan();
+    sRet(p).trapMode = "exactlyOne";
+    expect(problemsOf(p)).toEqual([]);
+    sRet(p).neverTogether = [["t1", "t2"]];
+    expect(problemsOf(p)).toEqual(["s_ret: neverTogether is redundant when every item holds exactly one value"]);
+  });
+
   it("rejects an empty holdsAnyOf", () => {
     const p = fixturePlan();
     sRet(p).trapNeeds[0].holdsAnyOf = [];
