@@ -51,6 +51,11 @@ describe("cutoffProblems: arrival dates on an expedited order in transit", () =>
     expect(cutoffProblems(EXP, "If your order was placed by 1 pm ET, it should arrive by Tuesday, June 23.")).toEqual([]);
   });
 
+  it("dates an arrival with today or tomorrow only next to a forecast word (review #16)", () => {
+    expect(cutoffProblems(EXP, "It should arrive tomorrow.")).toEqual([CUTOFF_PROBLEM]);
+    expect(cutoffProblems(EXP, "Thanks for asking about your delivery today.")).toEqual([]);
+  });
+
   it("leaves standard and delivered orders alone, and dates that aren't about arrival", () => {
     expect(cutoffProblems(ctx("standard"), "It should arrive by Tuesday, June 23.")).toEqual([]);
     expect(cutoffProblems(ctx("expedited", "2026-06-21"), "Tracking shows it was delivered on June 21.")).toEqual([]);
@@ -70,8 +75,23 @@ describe("cutoffProblems: calling an expedited order late", () => {
     "Assuming you ordered by the cutoff, your package should have arrived by now.",
     "That means your package isn't late yet.",
     "It is not overdue yet.",
+    "It's not yet late, and I'll keep an eye on it.",
+    "If your order was placed after the cutoff, it should have arrived by Monday instead.",
   ])("accepts a conditional or negated verdict: %s", (s) => {
     expect(cutoffProblems(EXP, `Expedited takes 1-2 business days for orders placed by 1 pm ET. ${s}`)).toEqual([]);
+  });
+
+  it.each(["Since it still hasn't arrived, your package is now late.", "It hasn't shown up, so it's overdue.", "It isn't here, and it is late."])(
+    "rejects a late verdict with a negative elsewhere in the sentence (review #16): %s",
+    (s) => expect(cutoffProblems(EXP, `Expedited takes 1-2 business days for orders placed by 1 pm ET. ${s}`)).toEqual([LATE_PROBLEM]),
+  );
+
+  it("rejects an 'if' that isn't about the order time (review #16)", () => {
+    expect(cutoffProblems(EXP, "If you have questions, let me know; it's late.")).toEqual([LATE_PROBLEM]);
+  });
+
+  it("doesn't read 'too late to cancel' as calling the package late (review #16)", () => {
+    expect(cutoffProblems(EXP, "It's too late to cancel the order now.")).toEqual([]);
   });
 
   it("leaves a late standard order alone", () => {

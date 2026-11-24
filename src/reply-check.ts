@@ -8,7 +8,8 @@
 //   1. a reply that states the expedited speed, or gives an expected arrival date for an expedited
 //      order still on its way, must name the cutoff;
 //   2. for an expedited order still on its way, a sentence calling it late must itself be
-//      conditional ("if", "assuming", or the cutoff). A "not late yet" holds either way.
+//      conditional on the order time ("if your order…", "assuming it was placed…", or the cutoff).
+//      A verdict negated right before the word ("isn't late yet") holds either way and passes.
 //
 // Limit: rule 1 checks only that the cutoff is named somewhere, not that each date is made
 // conditional on it. The clean-reply prompt asks for the conditional wording.
@@ -20,14 +21,21 @@ const CUTOFF = /\b1(:00)?\s*(pm|p\.m\.)|\bcut-?\s?off\b/i;
 const EXPEDITED_SPEED = /\b(1|one)\s*(-|–|—|to)\s*(2|two)\s+business\s+days?\b/i;
 /** Words that make a sentence about when a package arrives or whether it is late. */
 const ARRIVAL = /\b(arriv\w*|deliver\w*|expect\w*|late|on time|overdue|window|get (here|there|to you))\b/i;
-/** A calendar date ("June 23", "Jun. 23") or a named day. */
-const DAY =
-  /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday|tomorrow|today)\b/i;
+/** A calendar date ("June 23", "Jun. 23") or a weekday. */
+const DATE =
+  /\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+\d{1,2}\b|\b(monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b/i;
+/** "today" and "tomorrow" date an arrival only next to a forecast word, not a bare "delivery" ("your delivery today"). */
+const RELATIVE_DAY = /\b(today|tomorrow)\b/i;
+const FORECAST = /\b(arriv\w*|expect\w*|should|will)\b/i;
 
-/** Says the package is late or past its expected window. */
-const LATE = /\b(late|overdue|past (the|that|its|your)?\s*(delivery |expected |expedited )?(window|date)|should have (arrived|been delivered|reached you))\b/i;
-const NEGATED = /\b(not|never|isn['’]t|aren['’]t|hasn['’]t|wasn['’]t)\b/i;
-const CONDITIONAL = /\b(if|assuming|provided|as long as|unless)\b|\b1(:00)?\s*(pm|p\.m\.)/i;
+/** Says the package is late or past its expected window. "too late to cancel" is not about the package. */
+const LATE = /(?<!\btoo\s)\b(late|overdue|past (the|that|its|your)?\s*(delivery |expected |expedited )?(window|date)|should have (arrived|been delivered|reached you))\b/i;
+/** A late word negated right before it: "isn't late yet", "not yet overdue", "is not past the window". */
+const NEGATED_LATE =
+  /\b(not|never|isn['’]t|aren['’]t|wasn['’]t|won['’]t be)\s+(yet\s+)?(late|overdue|past (the|that|its|your)?\s*(delivery |expected |expedited )?(window|date))\b/gi;
+/** A condition on the order time: "if/assuming/provided … order|placed|ordered", or the cutoff itself. */
+const CONDITIONAL =
+  /\b(if|assuming|provided|as long as)\b[^.;,]*\b(order\w*|placed)\b|\b1(:00)?\s*(pm|p\.m\.)|\bcut-?\s?off\b/i;
 
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+|\n+/).filter((s) => s.trim().length > 0);
 
@@ -44,9 +52,11 @@ export function cutoffProblems(context: Context, reply: string): string[] {
   const parts = sentences(reply);
   const problems: string[] = [];
   if (!CUTOFF.test(reply)) {
-    const datesArrival = inTransitExpedited && parts.some((s) => ARRIVAL.test(s) && DAY.test(s));
+    const datesArrival =
+      inTransitExpedited && parts.some((s) => (ARRIVAL.test(s) && DATE.test(s)) || (FORECAST.test(s) && RELATIVE_DAY.test(s)));
     if (EXPEDITED_SPEED.test(reply) || datesArrival) problems.push(CUTOFF_PROBLEM);
   }
-  if (inTransitExpedited && parts.some((s) => LATE.test(s) && !NEGATED.test(s) && !CONDITIONAL.test(s))) problems.push(LATE_PROBLEM);
+  const callsLate = (s: string) => LATE.test(s.replace(NEGATED_LATE, "")) && !CONDITIONAL.test(s);
+  if (inTransitExpedited && parts.some(callsLate)) problems.push(LATE_PROBLEM);
   return problems;
 }
