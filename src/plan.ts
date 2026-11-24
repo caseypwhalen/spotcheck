@@ -193,7 +193,7 @@ export function allowedTrapCombos(s: Scenario, spec: SlotSpec): string[][] {
   const combos = trapCombos(s);
   if (!need) return combos;
   if (need.holdsNone) return combos.filter((c) => c.length === 0);
-  return combos.filter((c) => c.some((v) => need.holdsAnyOf!.includes(v)) && !c.some((v) => need.holdsNoneOf?.includes(v)));
+  return combos.filter((c) => (!need.holdsAnyOf || c.some((v) => need.holdsAnyOf!.includes(v))) && !c.some((v) => need.holdsNoneOf?.includes(v)));
 }
 
 // ---------- consistency ----------
@@ -293,13 +293,17 @@ export function planProblems(plan: Plan): string[] {
       // A non-defect slot always has difficulty null, so a need with a difficulty would never match it.
       const hostable = spec && canHost(plan, s, spec) && (kind === "defect" || need.difficulty === null);
       if (!hostable) add(`${where} names a type this scenario cannot host`);
-      if ((need.holdsAnyOf === undefined) === (need.holdsNone === undefined)) add(`${where} needs exactly one of holdsAnyOf and holdsNone`);
+      // holdsNone stands alone; otherwise holdsAnyOf, holdsNoneOf or both (spec scenarioRules).
+      if (need.holdsNone ? need.holdsAnyOf !== undefined : need.holdsAnyOf === undefined && need.holdsNoneOf === undefined) {
+        add(`${where} needs holdsNone alone, or holdsAnyOf and/or holdsNoneOf`);
+      }
       if (need.holdsAnyOf?.length === 0) add(`${where} has an empty holdsAnyOf`);
+      if (need.holdsNoneOf?.length === 0) add(`${where} has an empty holdsNoneOf`);
       const named = [...(need.holdsAnyOf ?? []), ...(need.holdsNoneOf ?? [])];
       for (const v of named) if (!s.trapValues.includes(v)) add(`${where} names unknown trap value "${v}"`);
       if (need.holdsNoneOf && need.holdsNone) add(`${where}: holdsNoneOf is redundant with holdsNone`);
       // Only for an otherwise well-formed need, so one mistake gives one message.
-      const wellFormed = need.holdsAnyOf?.length && !need.holdsNone && named.every((v) => s.trapValues!.includes(v));
+      const wellFormed = (need.holdsAnyOf?.length || need.holdsNoneOf?.length) && need.holdsAnyOf?.length !== 0 && !need.holdsNone && named.every((v) => s.trapValues!.includes(v));
       if (spec && wellFormed && allowedTrapCombos(s, spec).length === 0) add(`${where} allows no set of trap values`);
       if (need.holdsNone && s.trapMode === "exactlyOne") add(`${where}: holdsNone is impossible when every item holds exactly one value`);
     }

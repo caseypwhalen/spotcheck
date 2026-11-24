@@ -213,13 +213,28 @@ describe("planProblems", () => {
     expect(problemsOf(p)).toEqual(['s_ret: trapNeeds d_crit/stated names unknown trap value "t3"']);
   });
 
-  it("rejects trapNeeds with both holdsAnyOf and holdsNone, or neither", () => {
+  it("rejects trapNeeds with both holdsAnyOf and holdsNone, or none of the three", () => {
+    const msg = "s_ret: trapNeeds d_crit/stated needs holdsNone alone, or holdsAnyOf and/or holdsNoneOf";
     const both = fixturePlan();
     sRet(both).trapNeeds[0].holdsNone = true;
-    expect(problemsOf(both)).toEqual(["s_ret: trapNeeds d_crit/stated needs exactly one of holdsAnyOf and holdsNone"]);
+    expect(problemsOf(both)).toEqual([msg]);
     const neither = fixturePlan();
     delete sRet(neither).trapNeeds[0].holdsAnyOf;
-    expect(problemsOf(neither)).toEqual(["s_ret: trapNeeds d_crit/stated needs exactly one of holdsAnyOf and holdsNone"]);
+    expect(problemsOf(neither)).toEqual([msg]);
+  });
+
+  it("accepts holdsNoneOf on its own (spec: it may be combined with holdsAnyOf), and rejects it empty", () => {
+    const p = fixturePlan();
+    delete sRet(p).trapNeeds[0].holdsAnyOf;
+    sRet(p).trapNeeds[0].holdsNoneOf = ["t2"];
+    expect(problemsOf(p)).toEqual([]);
+    const s = parsePlan(p).scenarios.find((x) => x.id === "s_ret")!;
+    const crit: SlotSpec = { ...ORDINARY_CLEAN, kind: "defect", type: "d_crit", difficulty: "stated" };
+    expect(allowedTrapCombos(s, crit)).toEqual([[], ["t1"]]);
+    sRet(p).trapNeeds[0].holdsNoneOf = [];
+    expect(problemsOf(p)).toEqual(["s_ret: trapNeeds d_crit/stated has an empty holdsNoneOf"]);
+    sRet(p).trapNeeds[0].holdsNoneOf = ["t1", "t2"];
+    expect(problemsOf(p)).toEqual([]); // the empty set still satisfies it
   });
 
   it("holdsNoneOf and neverTogether narrow the allowed combos", () => {
