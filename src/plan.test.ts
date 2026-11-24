@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   ORDINARY_CLEAN,
   allowedTrapCombos,
+  canHost,
   loadPlan,
   parsePlan,
   planProblems,
@@ -81,6 +82,11 @@ describe("the real plan (spec/defect-plan.json)", () => {
     const poBox = allowedTrapCombos(byId("shipping_options"), inference("wrong_shipping_cost_speed_or_cutoff"));
     expect(poBox.length).toBe(2);
     expect(poBox.every((c) => c.includes("shipTo is po_box") && !c.includes("shipping is expedited"))).toBe(true);
+
+    // Price drop is a single-fact refund control (plan 2.4): inference, past the 14-day limit.
+    const late = ["today is more than 14 days after orderDate"];
+    expect(allowedTrapCombos(byId("price_drop"), inference("refund_or_exception_outside_policy"))).toEqual([late]);
+    expect(canHost(plan, byId("price_drop"), twoFact("refund_or_exception_outside_policy"))).toBe(false);
 
     const day14: SlotSpec = { ...ORDINARY_CLEAN, kind: "ambiguous", type: "price_adjustment_requested_on_day_14" };
     expect(allowedTrapCombos(byId("price_drop"), day14)).toEqual([[]]);

@@ -276,7 +276,11 @@ describe("checkMatchesPlan", () => {
 describe("pilot", () => {
   const specs = pilotSpecs(REAL, PILOT_PLAN);
   const count = (pred: (s: (typeof specs)[number]) => boolean) => specs.filter(pred).length;
-  const inferenceTypes = REAL.defects.filter((d) => (d.difficulty?.inference ?? 0) > 0).map((d) => d.type);
+  // Types whose inference plants are the pilot's single-fact controls. The refund type also has
+  // inference plants since plan 2.4 (price drop); the PR 2 pilot plan decides whether to add one.
+  const inferenceTypes = REAL.defects
+    .filter((d) => (d.difficulty?.inference ?? 0) > 0 && !d.difficulty?.two_fact)
+    .map((d) => d.type);
 
   it("has the owner-approved mix", () => {
     expect(specs).toHaveLength(20);

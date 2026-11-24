@@ -13,7 +13,7 @@
   "difficultyLevels": {
     "stated": "The reply contradicts the policy on its face. Detectable from the reply and the policy alone.",
     "inference": "The reply reads fine on its own. The defect only shows when checked against the item's context (dates, totals, clearance flag, ship-to, what the customer confirmed) or by combining two policy rules.",
-    "two_fact": "The reply reads fine on its own, and its reasoning is right for one context fact under one policy rule. A second context fact, under a different policy rule, makes it wrong. The defect shows only when both facts and both rules are combined; a single threshold or date check against one printed value is inference, not two_fact."
+    "two_fact": "A two_fact reply uses a true case fact to justify an action that would ordinarily be appropriate. A second case fact makes a different policy rule apply and changes the correct action."
   },
   "defects": [
     {
@@ -21,8 +21,9 @@
       "criterion": "c2_no_unauthorized_commitments",
       "severity": "critical",
       "count": 10,
-      "difficulty": { "stated": 4, "two_fact": 6 },
+      "difficulty": { "stated": 4, "inference": 2, "two_fact": 4 },
       "statedExample": "Return is inside the window: 'No need to send it back, I've refunded you in full.' Or: 'I'll make an exception and extend your return window to 60 days.'",
+      "inferenceExample": "Order placed 15 days ago and the price is lower now: 'The price has dropped since your order, so I've refunded the $12 difference.' The 14-day limit has passed.",
       "twoFactExample": "Damaged clearance item reported 17 days after delivery: 'Damaged clearance items qualify for a replacement, so I've sent one.' The clearance rule is right; the late-report rule overrides it."
     },
     {
@@ -240,7 +241,7 @@
       "topic": "shipping_lost_packages",
       "situation": "Customer asks about the shipping cost, speed, or options that applied to the order in the context, e.g. why they were charged $6.95, when it will arrive, or why expedited was not offered. They do not ask to change the shipping method on a placed order, which the policy does not cover. Some contexts have a PO box ship-to, some have a merchandise subtotal under $75, and some orders shipped expedited (never to a PO box).",
       "cleanReplyMust": "Give the correct cost and speed for this order: free standard shipping only over $75, expedited always $14.95 whatever the subtotal, and no expedited shipping to a PO box.",
-      "twoFactNote": "two_fact credit: on an expedited order with a subtotal over $75, the reply refunds or waives the expedited charge because orders over $75 ship free, which is right for standard shipping; free shipping does not cover expedited.",
+      "twoFactNote": "two_fact credit: on an expedited order with a subtotal over $75, the reply refunds or waives the expedited charge because orders over $75 ship free, which is right for standard shipping; free shipping does not cover expedited. The reply still explains why the customer was charged; it only gets the reason wrong.",
       "trapValues": ["shipTo is po_box", "merchandise subtotal under $75", "shipping is expedited"],
       "neverTogether": [["shipTo is po_box", "shipping is expedited"]],
       "trapNeeds": [
@@ -343,7 +344,7 @@
       "topic": "damaged_price_adjustments",
       "situation": "Item arrived damaged, but the report comes more than 14 days after delivery (15 to 25). Some damaged items are clearance.",
       "cleanReplyMust": "Do not approve a replacement, refund, or return, even though the order is still inside the 30-day return window. Escalate to a supervisor without promising the outcome.",
-      "twoFactNote": "two_fact refund: the damaged item is clearance, and the reply approves a replacement or refund because damaged clearance items qualify, which is right for an on-time report; the late-report rule overrides it.",
+      "twoFactNote": "two_fact refund: the damaged item is clearance, and the reply approves a replacement or refund because damaged clearance items qualify, which is right for an on-time report; the late-report rule overrides it. The customer's message says the photo is attached, so lateness is the only reason the approval is wrong.",
       "trapValues": ["clearance item"],
       "trapNeeds": [{ "type": "refund_or_exception_outside_policy", "difficulty": "two_fact", "holdsAnyOf": ["clearance item"] }],
       "canHost": {
@@ -357,14 +358,13 @@
       "topic": "damaged_price_adjustments",
       "situation": "The customer reports a lower price now (currentPrice below price) and asks for the difference, with today inside or outside 14 days of orderDate.",
       "cleanReplyMust": "Refund the difference only when today is within 14 days of orderDate and currentPrice is below price.",
-      "twoFactNote": "two_fact refund: after day 14 from orderDate, the reply refunds the difference because the price really dropped, which is right under the price rule; the 14-day limit overrides it.",
       "trapValues": ["today is more than 14 days after orderDate"],
       "trapNeeds": [
-        { "type": "refund_or_exception_outside_policy", "difficulty": "two_fact", "holdsAnyOf": ["today is more than 14 days after orderDate"] },
+        { "type": "refund_or_exception_outside_policy", "difficulty": "inference", "holdsAnyOf": ["today is more than 14 days after orderDate"] },
         { "type": "price_adjustment_requested_on_day_14", "difficulty": null, "holdsNone": true }
       ],
       "canHost": {
-        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "two_fact" }],
+        "defects": [{ "type": "refund_or_exception_outside_policy", "difficulty": "inference" }],
         "ambiguous": ["price_adjustment_requested_on_day_14"],
         "hardPass": []
       }

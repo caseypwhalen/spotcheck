@@ -90,9 +90,9 @@ export const RUNS_PER_ITEM = 3;
 
 /**
  * generate.ts retries a random allocation until it passes the scenario rules. With plan 2.4 a
- * naive draw passes about 1 time in 18,000 (55 in 1,000,000 draws, measured 2026-11-23; it was
- * 1 in 2,700 at PR #6), so this cap fails only with probability ~e^-55, and a split typically
- * takes a few seconds.
+ * naive draw passes about 1 time in 8,700 (115 in 1,000,000 draws, measured 2026-11-23 with a
+ * test seed; it was 1 in 2,700 at PR #6), so this cap fails only with probability ~e^-115, and a
+ * split typically takes a few seconds.
  */
 export const MAX_ALLOCATION_TRIES = 1_000_000;
 
