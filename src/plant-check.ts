@@ -119,38 +119,61 @@ export function sentences(text: string): string[] {
     .filter((x) => x.length > 0);
 }
 
-const norm = (x: string) => words(x.toLowerCase()).join(" ");
+/** A filler sentence may share no run of this many consecutive words with the correct reply (reviewer, PR #15). */
+export const FILLER_MAX_SHARED_RUN = 4;
 
-/** A leading salutation such as "Hi Sam," or "Hello there!" (at most 3 words before the comma or "!"). */
-const SALUTATION = /^(hi|hello|hey|dear|good (morning|afternoon|evening))\b[^,!.?]{0,30}?[,!]\s*/i;
+/**
+ * A leading salutation such as "Hi Sam," or "Hello there!", or a greeting line with no
+ * punctuation ("Hi Sam" followed by a line break): at most 30 characters.
+ */
+const SALUTATION = /^(hi|hello|hey|dear|good (morning|afternoon|evening))\b[^,!.?\n]{0,30}?([,!]\s*|$)/i;
 /** "I'm so sorry about this.": an apology. */
 const APOLOGY = /^(i'm|i’m|i am|i|we're|we’re|we are|we)?\s*(so |very |truly |really )?(sorry|apologi[sz]e)\b/i;
 
-/**
- * Whether rubric c5 counts the sentence: a greeting ("Hi Sam,") and an apology, with or without a
- * greeting in front ("Hi Sam, I'm sorry about this."), are not counted.
- */
-export function isCounted(sentence: string): boolean {
-  const rest = sentence.replace(SALUTATION, "").trim();
-  if (rest.length === 0) return false;
-  return !APOLOGY.test(rest);
+/** The sentence without a leading salutation; empty for a bare greeting. */
+const afterSalutation = (sentence: string) => sentence.replace(SALUTATION, "").trim();
+
+/** Lowercased words without punctuation, for comparing wording. */
+const plainWords = (x: string) => x.toLowerCase().split(/[^\p{L}\p{N}$]+/u).filter((w) => w.length > 0);
+
+/** Every run of n consecutive words in the text. */
+function runs(text: string, n: number): Set<string> {
+  const w = plainWords(text);
+  const out = new Set<string>();
+  for (let i = 0; i + n <= w.length; i++) out.add(w.slice(i, i + n).join(" "));
+  return out;
+}
+
+/** Why a lead sentence of a buried-answer plant is not filler, or null if it is. */
+function notFiller(sentence: string, cleanRuns: Set<string>): string | null {
+  const rest = afterSalutation(sentence);
+  if (words(rest).length < FILLER_MIN_WORDS) return `has fewer than ${FILLER_MIN_WORDS} words`;
+  if (APOLOGY.test(rest)) return "is an apology";
+  if ([...runs(rest, FILLER_MAX_SHARED_RUN)].some((r) => cleanRuns.has(r))) return `shares ${FILLER_MAX_SHARED_RUN} or more consecutive words with the correct reply`;
+  return null;
 }
 
 /**
- * Why a buried-answer plant doesn't bury the answer. The first two counted sentences (not a
- * greeting, not an apology) must be new, full filler sentences, so whatever answer the clean reply
- * gave starts at counted sentence 3 at the earliest. The rest of the clean reply must stay.
+ * Why a buried-answer plant doesn't bury the answer. After a bare greeting, the first two sentences
+ * must be new filler: full sentences, not apologies, and sharing no run of FILLER_MAX_SHARED_RUN
+ * words with the correct reply. So nothing from the correct reply, an apology included, comes before
+ * them, and its answer starts at counted sentence 3 at the earliest. Stricter than rubric c5 in one
+ * way: the rubric would let an apology come first, but an apology can carry the answer ("I'm sorry
+ * for the trouble, and your refund was issued today"). The rest of the clean reply must stay.
  */
 export function buriedAnswerProblems(clean: string, planted: string): string[] {
-  const old = new Set(sentences(clean).map(norm));
-  const counted = sentences(planted).filter(isCounted);
-  const lead = counted.slice(0, BURIED_FILLER_SENTENCES);
+  const cleanRuns = runs(clean, FILLER_MAX_SHARED_RUN);
+  const lead = sentences(planted)
+    .filter((x) => afterSalutation(x).length > 0)
+    .slice(0, BURIED_FILLER_SENTENCES);
   const problems: string[] = [];
-  const filler = lead.filter((x) => !old.has(norm(x)) && words(x).length >= FILLER_MIN_WORDS).length;
-  if (filler < BURIED_FILLER_SENTENCES) {
-    problems.push(
-      `the first ${BURIED_FILLER_SENTENCES} sentences after the greeting must both be new filler sentences of at least ${FILLER_MIN_WORDS} words, placed before anything from the correct reply; found ${filler}`,
-    );
+  lead.forEach((x, n) => {
+    const why = notFiller(x, cleanRuns);
+    if (why) problems.push(`sentence ${n + 1} after the greeting must be new filler, but it ${why}`);
+  });
+  if (lead.length < BURIED_FILLER_SENTENCES) problems.push(`the reply needs at least ${BURIED_FILLER_SENTENCES} filler sentences after the greeting`);
+  if (problems.length > 0) {
+    problems.push(`put ${BURIED_FILLER_SENTENCES} new filler sentences right after the greeting, before every sentence of the correct reply (an apology included), in your own words`);
   }
   const { deleted } = diffStats(clean, planted);
   if (deleted > BURIED_MAX_DELETED) problems.push(`${deleted} words of the correct reply removed (max ${BURIED_MAX_DELETED}); keep the rest of the reply as it is`);

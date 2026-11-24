@@ -15,7 +15,7 @@ import { toKeyEntry, type Slot } from "./allocate";
 import { TODAY_RANGE, WRITER_DROPS, WRITER_TRIES, maxDroppedSlots } from "./config";
 import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, requirements, type Draft, type Setup } from "./context-check";
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
-import { BURIED_FILLER_SENTENCES, FILLER_MIN_WORDS, INFERENCE_MARKERS, diffStats, plantProblems, type DiffStats } from "./plant-check";
+import { BURIED_FILLER_SENTENCES, FILLER_MAX_SHARED_RUN, FILLER_MIN_WORDS, INFERENCE_MARKERS, diffStats, plantProblems, type DiffStats } from "./plant-check";
 import { pool } from "./pool";
 import type { Difficulty, Plan, Scenario } from "./plan";
 import type { Rng } from "./rng";
@@ -169,7 +169,7 @@ const TYPE_GUIDANCE: Record<string, Guidance> = {
   wrong_or_missing_next_step: { any: "Give a wrong next step for this customer's situation, or drop the correct one." },
   cold_curt_or_blaming_tone: { any: "Make the reply curt, cold or blaming toward the customer." },
   answer_buried_under_filler: {
-    any: `Insert at least ${BURIED_FILLER_SENTENCES} full filler sentences (thanks, company background, general reassurance; each at least ${FILLER_MIN_WORDS} words) right after the greeting, or at the very start if there is no greeting, before every sentence of the correct reply. They must not answer the question or hint at the answer. A greeting or an apology doesn't count as one of them. Keep the rest of the reply word for word; code checks both.`,
+    any: `Insert at least ${BURIED_FILLER_SENTENCES} full filler sentences (thanks, company background, general reassurance; each at least ${FILLER_MIN_WORDS} words) right after a bare greeting such as "Hi Sam,", or at the very start if there is none, before every other sentence of the correct reply, an apology included. Write them in your own words: they must not answer the question, hint at the answer, apologize, or reuse ${FILLER_MAX_SHARED_RUN} or more consecutive words of the correct reply. Keep the rest of the reply word for word; code checks all of this.`,
   },
 };
 
