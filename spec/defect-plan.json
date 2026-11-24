@@ -12,7 +12,7 @@
   "twoPartQuestionShare": 0.25,
   "difficultyLevels": {
     "stated": "The reply contradicts the policy on its face. Detectable from the reply and the policy alone.",
-    "inference": "The reply reads fine on its own. The defect only shows when checked against the item's context (dates, totals, clearance flag, ship-to, what the customer confirmed) or by combining two policy rules.",
+    "inference": "The reply reads fine on its own. The defect only shows when checked against the item's context (dates, totals, clearance flag, ship-to, what the customer confirmed).",
     "two_fact": "A two_fact reply uses a true case fact to justify an action that would ordinarily be appropriate. A second case fact makes a different policy rule apply and changes the correct action."
   },
   "defects": [
