@@ -154,7 +154,7 @@ describe("buried answer", () => {
     bad(thanks, `Hi Sam, thanks for reaching out to us today. ${F1} Your refund of $42.10 was issued today.`, /sentence 1 .* shares 4/);
   });
 
-  it("compares wording ignoring case and punctuation, in runs of ${FILLER_MAX_SHARED_RUN} words", () => {
+  it(`compares wording ignoring case and punctuation, in runs of ${FILLER_MAX_SHARED_RUN} words`, () => {
     expect(FILLER_MAX_SHARED_RUN).toBe(4);
     bad(ANSWER, `Hi Sam,\nWe know YOUR REFUND OF $42.10, of course, matters. ${F2} ${BODY}`, /sentence 1 .* shares 4/);
     // Three shared words in a row are fine.
