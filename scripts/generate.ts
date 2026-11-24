@@ -1,17 +1,18 @@
 // generate.ts: allocates planted types to scenarios, and for the pilot writes the items.
 //
-//   npm run generate                          dev + holdout: allocation check only, prints pass/fail and tries
+//   npm run generate -- --dry-run             dev + holdout: allocation check only, prints pass/fail and tries
+//   npm run generate [-- --max-usd N]         dev + holdout: writes data/items.jsonl and data/key/
+//                                             (paid; needs ANTHROPIC_API_KEY)
 //   npm run generate -- --pilot --dry-run     the 20-item pilot: prints the allocation and the first
 //                                             item's context prompt; no model calls, nothing written
 //   npm run generate -- --pilot [--max-usd N] the pilot: writes data/pilot/ (paid; needs ANTHROPIC_API_KEY)
 //
-// Writing the main set stays switched off until after the pilot.
-//
 // Guards (owner decisions, PR #6 thread):
 //   - the seed comes only from .env, exactly once, and is never printed (src/rng.ts);
-//   - refuses to run while the main set exists (data/items.jsonl or data/key/key.jsonl),
+//   - refuses to run while any main-set file exists (data/items.jsonl or anything it writes in data/key/),
 //     checking only that the files exist, never reading them;
-//   - prints no per-scenario breakdown of the main allocation (CLAUDE.md rule 1);
+//   - main set: prints pass/fail, tries, item counts per split and cost only; no per-scenario or
+//     per-type breakdown, no retry reasons (CLAUDE.md rule 1). Both splits are written, or neither;
 //   - never overwrites data/pilot/.
 import Anthropic from "@anthropic-ai/sdk";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -33,18 +34,21 @@ import {
   THINKING,
   WRITER_CONCURRENCY,
   WRITER_MAX_USD,
+  WRITER_MAX_USD_MAIN,
   WRITER_PROMPT_VERSION,
   WRITER_SETTINGS,
 } from "../src/config";
 import { anthropicCall, assertModelReady, costUsd, envValue, type Usage } from "../src/llm";
 import { loadPlan, type Plan } from "../src/plan";
 import { SEED_VAR, createRng, parseSeed, seedHash } from "../src/rng";
-import { STEPS, contextPrompt, makeSetups, systemPrompt, writeSet, type Rubric, type Specs, type WriterStats } from "../src/writer";
+import { STEPS, contextPrompt, makeSetups, systemPrompt, writeSet, type Rubric, type Specs, type WriterStats, type WrittenSet } from "../src/writer";
+import { MAIN_SPLITS, mainRecords, mainSummary, type MainSplit } from "../src/main-set";
 import { messageNotes, requirements } from "../src/context-check";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const path = (p: string) => resolve(ROOT, p);
-const USAGE = "usage: npm run generate [-- --pilot [--dry-run] [--max-usd N]]";
+const USAGE = "usage: npm run generate [-- [--pilot] [--dry-run] [--max-usd N]]";
+const MAIN_FILES = [PATHS.items, PATHS.key, PATHS.writerLog, PATHS.writerMeta];
 
 /** Rough per-call token counts for the up-front estimate (writer prompt ~2.5K in; adaptive thinking at high effort). */
 const ESTIMATE = { inputTokens: 2_500, outputTokens: 3_000 };
@@ -52,7 +56,7 @@ const ESTIMATE = { inputTokens: 2_500, outputTokens: 3_000 };
 type Args = { pilot: boolean; dryRun: boolean; maxUsd: number };
 
 function parseArgs(args: string[]): Args {
-  const out: Args = { pilot: false, dryRun: false, maxUsd: WRITER_MAX_USD };
+  const out: Args = { pilot: false, dryRun: false, maxUsd: 0 };
   for (let i = 0; i < args.length; i++) {
     const a = args[i]!;
     if (a === "--pilot") out.pilot = true;
@@ -63,7 +67,7 @@ function parseArgs(args: string[]): Args {
       out.maxUsd = n;
     } else throw new Error(`unknown argument: ${a}\n${USAGE}`);
   }
-  if (!out.pilot && (out.dryRun || args.includes("--max-usd"))) throw new Error(`--dry-run and --max-usd apply to --pilot only\n${USAGE}`);
+  if (out.maxUsd === 0) out.maxUsd = out.pilot ? WRITER_MAX_USD : WRITER_MAX_USD_MAIN;
   return out;
 }
 
@@ -71,7 +75,7 @@ async function main(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
 
   if (!args.pilot) {
-    for (const p of [PATHS.items, PATHS.key]) {
+    for (const p of MAIN_FILES) {
       if (existsSync(path(p))) throw new Error(`${p} already exists. generate.ts never overwrites the main set.`);
     }
   }
@@ -82,14 +86,20 @@ async function main(argv: string[]): Promise<void> {
   const plan = loadPlan(path(PATHS.defectPlan));
 
   if (!args.pilot) {
-    for (const split of ["dev", "holdout"] as const) {
+    const slotsBySplit = {} as Record<MainSplit, Slot[]>;
+    for (const split of MAIN_SPLITS) {
       const { slots, tries } = allocateSplit(plan, createRng(seed, split), MAX_ALLOCATION_TRIES);
       // allocateSplit only returns allocations that pass the scenario rules; this is the independent check.
       const ok = checkMatchesPlan(plan, slots, mainExpectation(plan)).length === 0;
       if (!ok) throw new Error(`${split}: fail (allocation does not match the plan)`);
       console.log(`${split}: pass (${tries} tries)`);
+      slotsBySplit[split] = slots;
     }
-    console.log("Writing the main set is switched off until after the pilot: nothing written.");
+    if (args.dryRun) {
+      console.log("Dry run: no model calls, nothing written.");
+      return;
+    }
+    await writeMain(plan, slotsBySplit, seed, envText, args.maxUsd);
     return;
   }
 
@@ -168,6 +178,72 @@ async function main(argv: string[]): Promise<void> {
   writeFileSync(path(PATHS.pilotMeta), JSON.stringify(meta, null, 2) + "\n", { flag: "wx" });
   console.log(`Wrote ${set.items.length} of ${slots.length} items to ${PATHS.pilotDir}/ (${total.inputTokens} in, ${total.outputTokens} out tokens, $${spent().toFixed(2)}).`);
   printStats(set.stats);
+}
+
+/**
+ * Writes dev and holdout. Both splits are written before anything goes to disk, so a stop (spend cap,
+ * drop cap, API error) leaves no main-set file behind. Prints counts and cost only (CLAUDE.md rule 1).
+ */
+async function writeMain(plan: Plan, slotsBySplit: Record<MainSplit, Slot[]>, seed: string, envText: string | null, maxUsd: number): Promise<void> {
+  assertModelReady("writer", MODELS.writer);
+  const apiKey = envValue("ANTHROPIC_API_KEY", envText, process.env.ANTHROPIC_API_KEY);
+  if (!apiKey) throw new Error("ANTHROPIC_API_KEY is missing from .env and the shell.");
+  const hash = seedHash(seed);
+  const specs = loadSpecs(plan);
+
+  const all = MAIN_SPLITS.flatMap((s) => slotsBySplit[s]);
+  const calls = all.length * 2 + all.filter((s) => s.kind === "defect").length;
+  const estimate = costUsd(MODELS.writer, { inputTokens: calls * ESTIMATE.inputTokens, outputTokens: calls * ESTIMATE.outputTokens });
+  console.log(`\nWriter ${MODELS.writer.id}, plan ${plan.version}, seed ${hash}: ${calls} calls before retries, estimated $${estimate.toFixed(2)}; stops at $${maxUsd.toFixed(2)}.`);
+
+  const total: Usage = { inputTokens: 0, outputTokens: 0 };
+  const spent = () => costUsd(MODELS.writer, total);
+  const call = anthropicCall(MODELS.writer, WRITER_SETTINGS, new Anthropic({ apiKey, maxRetries: 4 }));
+  const sets = {} as Record<MainSplit, WrittenSet>;
+  try {
+    for (const split of MAIN_SPLITS) {
+      // No onRetry: retry reasons describe the item. Counts go to data/key/meta.json.
+      sets[split] = await writeSet(specs, slotsBySplit[split], split, createRng(seed, `${split}-writer`), hash, {
+        call,
+        spend: (u) => {
+          total.inputTokens += u.inputTokens;
+          total.outputTokens += u.outputTokens;
+          if (spent() > maxUsd) throw new Error(`spent $${spent().toFixed(2)}, over the $${maxUsd.toFixed(2)} cap`);
+        },
+      }, WRITER_CONCURRENCY);
+      console.log(`  ${split}: written ($${spent().toFixed(2)} so far)`);
+    }
+  } catch (e) {
+    throw new Error(`${(e as Error).message}. Nothing written; spent $${spent().toFixed(2)}.`);
+  }
+
+  const records = mainRecords(sets);
+  const jsonl = (xs: unknown[]) => xs.map((x) => JSON.stringify(x)).join("\n") + "\n";
+  mkdirSync(path(PATHS.keyDir), { recursive: true });
+  writeFileSync(path(PATHS.key), jsonl(records.key), { flag: "wx" });
+  writeFileSync(path(PATHS.writerLog), jsonl(records.log), { flag: "wx" });
+  const meta = {
+    splits: MAIN_SPLITS,
+    model: MODELS.writer.id,
+    settings: { ...WRITER_SETTINGS, thinking: THINKING },
+    promptVersion: WRITER_PROMPT_VERSION,
+    planVersion: plan.version,
+    rubricVersion: (JSON.parse(readFileSync(path(PATHS.rubric), "utf8")) as { version: string }).version,
+    seedHash: hash,
+    slots: Object.fromEntries(MAIN_SPLITS.map((s) => [s, slotsBySplit[s].length])),
+    items: Object.fromEntries(MAIN_SPLITS.map((s) => [s, sets[s].items.length])),
+    writerStats: Object.fromEntries(MAIN_SPLITS.map((s) => [s, sets[s].stats])),
+    ...total,
+    costUsd: Number(spent().toFixed(4)),
+    createdAt: new Date().toISOString(),
+  };
+  writeFileSync(path(PATHS.writerMeta), JSON.stringify(meta, null, 2) + "\n", { flag: "wx" });
+  // Items last: their existence is what marks the main set as written.
+  writeFileSync(path(PATHS.items), jsonl(records.items), { flag: "wx" });
+
+  const planned = Object.fromEntries(MAIN_SPLITS.map((s) => [s, slotsBySplit[s].length])) as Record<MainSplit, number>;
+  for (const line of mainSummary(sets, planned)) console.log(line);
+  console.log(`Wrote ${PATHS.items} and ${PATHS.keyDir}/ (${total.inputTokens} in, ${total.outputTokens} out tokens, $${spent().toFixed(2)}).`);
 }
 
 /** Pilot only: the counts name planted types. */

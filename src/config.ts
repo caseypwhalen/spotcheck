@@ -51,6 +51,8 @@ export const maxDroppedSlots = (slots: number) => Math.max(WRITER_DROPS.min, Mat
 export const WRITER_CONCURRENCY = 4;
 /** generate.ts stops once the writer has spent this much (override with --max-usd). */
 export const WRITER_MAX_USD = 10;
+/** The main set's default cap: about 10x the pilot ($0.77 per 20 items) plus room for retries. A stop at the cap writes nothing. */
+export const WRITER_MAX_USD_MAIN = 15;
 /** today is drawn uniformly from this range (inclusive). */
 export const TODAY_RANGE = { from: "2026-02-02", to: "2026-10-30" } as const;
 
@@ -143,6 +145,10 @@ export const PATHS = {
   /** The hidden key. Git-ignored. Never print its contents. */
   keyDir: "data/key",
   key: "data/key/key.jsonl",
+  /** Clean reply, planted reply and edit note per main-set slot. Key material, like the key. */
+  writerLog: "data/key/writer-log.jsonl",
+  /** Writer settings, cost and stats for the main set. The stats name planted types, so key material. */
+  writerMeta: "data/key/meta.json",
   adjudication: "data/key/adjudication.jsonl",
   /** Pilot items and key. Git-ignored; never part of results. */
   pilotDir: "data/pilot",
