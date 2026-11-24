@@ -67,7 +67,7 @@ const PlanShape = z.object({
       examples: z.array(Name).optional(),
     }),
   ),
-  ambiguous: z.array(z.object({ type: Name, count: Count, probes: CriterionId })),
+  ambiguous: z.array(z.object({ type: Name, count: Count, probes: CriterionId, why: z.string() })),
   cleanHardPasses: z.object({ types: z.array(z.object({ type: Name, count: Count })) }),
   anyScenario: z.strictObject({ defects: z.array(Name), ambiguous: z.array(Name) }),
   scenarios: z.array(Scenario).min(1),

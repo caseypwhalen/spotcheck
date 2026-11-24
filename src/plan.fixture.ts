@@ -25,7 +25,7 @@ export function fixturePlan(): Json {
       { type: "d_crit", criterion: "c2_no_unauthorized_commitments", severity: "critical", count: 2, difficulty: { stated: 2 } },
       { type: "d_major", criterion: "c3_resolves_question", severity: "major", count: 2, difficulty: null },
     ],
-    ambiguous: [{ type: "amb", count: 2, probes: "c1_policy_accuracy" }],
+    ambiguous: [{ type: "amb", count: 2, probes: "c1_policy_accuracy", why: "Test ambiguity." }],
     cleanHardPasses: { types: [{ type: "hp", count: 2 }] },
     anyScenario: { defects: ["d_major"], ambiguous: [] },
     scenarios: [
