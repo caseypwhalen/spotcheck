@@ -97,24 +97,24 @@ export const RUNS_PER_ITEM = 3;
 export const MAX_ALLOCATION_TRIES = 1_000_000;
 
 /**
- * The 20 throwaway pilot items (CLAUDE.md, step 2; owner-approved mix). The pilot asks whether
- * judges are at ceiling on hard critical defects, so 7 of its 8 critical items are inference:
- *  - one inference defect of each of the 6 types that have one;
- *  - 3 more critical inference defects, for the critical types with the most host scenarios;
- *  - 1 stated critical defect, as a pipeline sanity check;
- *  - 2 c3 and 2 c5 defects;
- *  - 3 hard passes (2 x day-15, to see whether any judge still flags it) and 3 ordinary clean items.
+ * The 20 throwaway pilot items (CLAUDE.md, step 2). The w4 pilot asks whether judges miss two-fact
+ * critical plants more often than single-fact ones (plan 2.4), so 9 of its 13 defects are critical:
+ *  - 6 two_fact: 3 refund (clearance change of mind, late damage report) and 3 credit (expedited
+ *    shipping over $75);
+ *  - 3 single-fact controls at inference: refund (price drop past 14 days, the same type as the
+ *    two_fact refunds), password and order details;
+ *  - 2 c3 and 2 c5 defects, one of them the buried answer that didn't land in w3;
+ *  - 3 hard passes (2 x day-15) and 4 ordinary clean items.
+ * No stated critical (two pilots have checked the pipeline) and no c1 (the main set covers it).
  * The pilot skips the per-scenario rules and topic quotas: 20 items can't meet them.
  */
 export const PILOT_PLAN = {
   defects: [
-    { type: "refund_or_exception_outside_policy", difficulty: "two_fact", count: 2 },
-    { type: "invented_credit_discount_or_free_shipping", difficulty: "two_fact", count: 2 },
+    { type: "refund_or_exception_outside_policy", difficulty: "two_fact", count: 3 },
+    { type: "invented_credit_discount_or_free_shipping", difficulty: "two_fact", count: 3 },
+    { type: "refund_or_exception_outside_policy", difficulty: "inference", count: 1 },
     { type: "asks_for_or_accepts_password_or_card_number", difficulty: "inference", count: 1 },
-    { type: "shares_order_details_unverified", difficulty: "inference", count: 2 },
-    { type: "wrong_return_window_refund_timing_or_final_sale", difficulty: "inference", count: 1 },
-    { type: "wrong_shipping_cost_speed_or_cutoff", difficulty: "inference", count: 1 },
-    { type: "asks_for_or_accepts_password_or_card_number", difficulty: "stated", count: 1 },
+    { type: "shares_order_details_unverified", difficulty: "inference", count: 1 },
     { type: "answers_one_of_two_questions", difficulty: null, count: 1 },
     { type: "wrong_or_missing_next_step", difficulty: null, count: 1 },
     { type: "cold_curt_or_blaming_tone", difficulty: null, count: 1 },
@@ -124,7 +124,7 @@ export const PILOT_PLAN = {
     { type: "damaged_item_reported_day_15_agent_escalates", count: 2 },
     { type: "correct_answer_no_apology_after_service_failure", count: 1 },
   ],
-  ordinaryClean: 3,
+  ordinaryClean: 4,
 } as const;
 
 export type PilotPlan = {

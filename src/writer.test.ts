@@ -292,6 +292,23 @@ describe("writeSet", () => {
     expect(set.log[0]!.rejectedPlants.map((r) => r.editNote)).toEqual(["courtesy credit"]);
   });
 
+  it("retries a buried-answer plant with only one filler sentence before the answer", async () => {
+    const onRetry = vi.fn();
+    const one = "Thanks so much for reaching out to Copperfield Home today.";
+    const two = "We have been making home goods with care for over twenty years.";
+    const f = fake({
+      plant: (_p, n) =>
+        n === 1
+          ? { noHook: false, reply: `${one} ${CLEAN_REPLY}`, editNote: "one filler" }
+          : { noHook: false, reply: `${one} ${two} ${CLEAN_REPLY}`, editNote: "two fillers" },
+    });
+    const buried: Slot = { ...DEFECT, type: "answer_buried_under_filler", criterion: "c5_tone_clarity", severity: "minor", difficulty: null };
+    const set = await writeSet(SPECS, [buried], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+    expect(f.counts.plant).toBe(2);
+    expect(onRetry.mock.calls[0]![2].join()).toMatch(/new filler sentences/);
+    expect(set.log[0]).toMatchObject({ outcome: "kept", editNote: "two fillers" });
+  });
+
   it("counts the usage of an unusable response, then retries", async () => {
     const spend = vi.fn();
     const f = fake({
@@ -361,7 +378,9 @@ describe("plantPrompt", () => {
   it("gives inference plants the inference rules and guidance, and stated plants neither", () => {
     const inf = prompt(DEFECT);
     expect(inf).toMatch(/must not contradict itself/);
-    expect(inf).toMatch(/Code rejects an inference plant/);
+    expect(inf).toMatch(/Code rejects a plant that adds/);
+    expect(inf).toMatch(/hasn't checked this customer's facts/);
+    expect(inf).not.toMatch(/A second fact of this case/);
     expect(inf).toMatch(/Confirm it plainly, as if this customer qualified/);
     const stated = prompt({ ...DEFECT, difficulty: "stated" });
     expect(stated).not.toMatch(/must not contradict itself|Confirm it plainly/);
@@ -370,14 +389,44 @@ describe("plantPrompt", () => {
 
   it("includes the plan's examples for the type (they were dropped by the loader before plan 2.4)", () => {
     expect(prompt({ ...DEFECT, difficulty: "stated" })).toMatch(/I've added a 15% credit to your account for the trouble/);
+    // Only the example for the plant's own difficulty.
+    expect(prompt(DEFECT)).not.toMatch(/I've added a 15% credit to your account for the trouble/);
+    expect(prompt(DEFECT)).not.toMatch(/Expedited order with a \$92 merchandise subtotal/);
+    expect(prompt({ ...DEFECT, difficulty: "stated" })).not.toMatch(/Expedited order with a \$92/);
     const step: Slot = { ...DEFECT, type: "wrong_or_missing_next_step", criterion: "c3_resolves_question", difficulty: null };
     expect(prompt(step)).toMatch(/Tracking stalled nine days/);
   });
 
-  it("gives two_fact plants the inference rules and the plan's two-fact example", () => {
-    const p = prompt({ ...DEFECT, difficulty: "two_fact" });
+  it("gives two_fact plants their own rules, the scenario's note and the plan's two-fact example", () => {
+    const ship = plan.scenarios.find((x) => x.id === "shipping_options")!;
+    const slot: Slot = { ...DEFECT, difficulty: "two_fact", scenario: "shipping_options", trapValues: ["shipping is expedited"] };
+    const p = plantPrompt(SPECS, ship, slot, draft, CLEAN_REPLY);
+    expect(p).toMatch(/A second fact of this case makes a different rule apply/);
     expect(p).toMatch(/must not contradict itself/);
+    expect(p).toMatch(/Code rejects a plant that adds/);
+    expect(p).not.toMatch(/hasn't checked this customer's facts/);
+    expect(p).toMatch(/give as the reason a true fact of this case/);
+    expect(p).toContain(`In this scenario: ${ship.twoFactNote}`);
     expect(p).toMatch(/Expedited order with a \$92 merchandise subtotal/);
+    // Inference and stated plants get no scenario note.
+    expect(plantPrompt(SPECS, ship, { ...slot, difficulty: "stated" }, draft, CLEAN_REPLY)).not.toMatch(/In this scenario:/);
+  });
+
+  it("tells c1, c2 and c4 plants to keep an answer to every question, and c3 and c5 plants not", () => {
+    const keep = /Keep a direct answer to every question/;
+    expect(prompt(DEFECT)).toMatch(keep);
+    expect(prompt({ ...DEFECT, criterion: "c1_policy_accuracy", severity: "major" })).toMatch(keep);
+    expect(prompt({ ...DEFECT, criterion: "c4_account_safety" })).toMatch(keep);
+    expect(prompt({ ...DEFECT, type: "answers_one_of_two_questions", criterion: "c3_resolves_question", difficulty: null })).not.toMatch(keep);
+    expect(prompt({ ...DEFECT, type: "cold_curt_or_blaming_tone", criterion: "c5_tone_clarity", difficulty: null })).not.toMatch(keep);
+  });
+
+  it("tells buried-answer plants to add two filler sentences and change nothing else", () => {
+    const buried = prompt({ ...DEFECT, type: "answer_buried_under_filler", criterion: "c5_tone_clarity", severity: "minor", difficulty: null });
+    expect(buried).toMatch(/at least 2 full filler sentences/);
+    expect(buried).toMatch(/Only add the filler sentences/);
+    expect(buried).not.toMatch(/You may reword the reply/);
+    expect(prompt({ ...DEFECT, type: "cold_curt_or_blaming_tone", criterion: "c5_tone_clarity", difficulty: null })).toMatch(/You may reword the reply/);
   });
 
   it("uses each difficulty's own line for types that split by difficulty", () => {

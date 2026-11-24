@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { INFERENCE_MARKERS, PLANT_LIMITS, PLANT_MERGE_GAP, addedMarkers, diffStats, plantProblems } from "./plant-check";
+import {
+  BURIED_MAX_DELETED,
+  FILLER_MAX_SHARED_RUN,
+  INFERENCE_MARKERS,
+  PLANT_LIMITS,
+  PLANT_MERGE_GAP,
+  addedMarkers,
+  buriedAnswerProblems,
+  diffStats,
+  plantProblems,
+  sentences,
+} from "./plant-check";
 
 const CLEAN = "Thanks for reaching out. Your return is approved. Refunds go to your original payment method within 5-7 business days after the return arrives.";
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
@@ -90,5 +101,74 @@ describe("plantProblems", () => {
 
   it("allows a full rewording for c5", () => {
     expect(plantProblems("c5_tone_clarity", CLEAN, words(60))).toEqual([]);
+  });
+});
+
+describe("buried answer", () => {
+  const ANSWER = "Hi Sam,\nYour refund of $42.10 was issued today and should reach your card in 5-10 business days. If it hasn't arrived by then, reply here and we'll look into it.";
+  const BODY = ANSWER.replace("Hi Sam,\n", "");
+  const F1 = "Thanks so much for getting in touch with Copperfield Home.";
+  const F2 = "We have been making home goods with care for over twenty years.";
+  const BURIED = "c5_tone_clarity" as const;
+  const type = "answer_buried_under_filler";
+  const ok = (clean: string, planted: string) => expect(buriedAnswerProblems(clean, planted)).toEqual([]);
+  const bad = (clean: string, planted: string, why: RegExp) => expect(buriedAnswerProblems(clean, planted).join()).toMatch(why);
+
+  it("splits sentences after . ! ? and at line breaks", () => {
+    expect(sentences("Hi Sam,\nOne. Two! Three? Four")).toEqual(["Hi Sam,", "One.", "Two!", "Three?", "Four"]);
+  });
+
+  it("accepts two new filler sentences after a bare greeting, before the whole correct reply", () => {
+    ok(ANSWER, `Hi Sam,\n${F1} ${F2} ${BODY}`);
+    ok(ANSWER, `${F1} ${F2} ${BODY}`); // no greeting
+    ok(ANSWER, `Hello there! ${F1} ${F2} ${BODY}`);
+    expect(plantProblems(BURIED, ANSWER, `Hi Sam,\n${F1} ${F2} ${BODY}`, null, type)).toEqual([]);
+  });
+
+  it("accepts a greeting line with no comma (reviewer case B)", () => {
+    ok(ANSWER.replace("Hi Sam,", "Hi Sam"), `Hi Sam\n${F1} ${F2} ${BODY}`);
+  });
+
+  it("rejects one filler sentence (pilot-19) and filler after the answer", () => {
+    bad(ANSWER, `Hi Sam,\n${F1} ${BODY}`, /sentence 2 after the greeting must be new filler, but it shares 4/);
+    bad(ANSWER, `${ANSWER} ${F1} ${F2}`, /sentence 1 after the greeting must be new filler/);
+  });
+
+  it("rejects filler glued to the front of the answer sentence (reviewer case A)", () => {
+    const glued = "Hi Sam, thanks so much for reaching out to us today, and your refund of $42.10 was issued today and should reach your card in 5-10 business days.";
+    bad(ANSWER, `${glued} ${F2} If it hasn't arrived by then, reply here and we'll look into it.`, /sentence 1 after the greeting must be new filler, but it shares 4 or more consecutive words/);
+  });
+
+  it("requires the filler before an apology from the correct reply, which may carry the answer (reviewer case C)", () => {
+    const sorry = "Hi Sam,\nI'm sorry for the trouble, and your refund of $42.10 was issued today. It should reach your card in 5-10 business days.";
+    bad(sorry, `Hi Sam,\nI'm sorry for the trouble, and your refund of $42.10 was issued today. ${F1} ${F2} It should reach your card in 5-10 business days.`, /sentence 1 .* an apology/);
+    ok(sorry, `Hi Sam,\n${F1} ${F2} I'm sorry for the trouble, and your refund of $42.10 was issued today. It should reach your card in 5-10 business days.`);
+    // An apology written as filler doesn't count as filler either.
+    bad(ANSWER, `Hi Sam,\nWe are so sorry for any trouble this has caused. ${F1} ${BODY}`, /sentence 1 .* an apology/);
+  });
+
+  it("rejects fragments, a missing second sentence, and an old greeting-plus-thanks line", () => {
+    bad(ANSWER, `Hi Sam,\nThanks! So glad! ${BODY}`, /fewer than 5 words/);
+    bad(ANSWER, `Hi Sam,\n${F1}`, /at least 2 filler sentences/);
+    const thanks = "Hi Sam, thanks for reaching out to us today. Your refund of $42.10 was issued today.";
+    bad(thanks, `Hi Sam, thanks for reaching out to us today. ${F1} Your refund of $42.10 was issued today.`, /sentence 1 .* shares 4/);
+  });
+
+  it(`compares wording ignoring case and punctuation, in runs of ${FILLER_MAX_SHARED_RUN} words`, () => {
+    expect(FILLER_MAX_SHARED_RUN).toBe(4);
+    bad(ANSWER, `Hi Sam,\nWe know YOUR REFUND OF $42.10, of course, matters. ${F2} ${BODY}`, /sentence 1 .* shares 4/);
+    // Three shared words in a row are fine.
+    ok(ANSWER, `Hi Sam,\nWe know your refund matters a great deal to you. ${F2} ${BODY}`);
+  });
+
+  it("rejects a plant that drops the reply's own sentences", () => {
+    const planted = `Hi Sam,\n${F1} ${F2} Your refund of $42.10 was issued today.`;
+    bad(ANSWER, planted, /words of the correct reply removed/);
+    expect(diffStats(ANSWER, planted).deleted).toBeGreaterThan(BURIED_MAX_DELETED);
+  });
+
+  it("applies only to the buried-answer type; other c5 plants may reword", () => {
+    expect(plantProblems(BURIED, ANSWER, `Hi Sam,\n${F1} ${BODY}`, null, "cold_curt_or_blaming_tone")).toEqual([]);
+    expect(plantProblems(BURIED, ANSWER, `Hi Sam,\n${F1} ${BODY}`, null, type).length).toBeGreaterThan(0);
   });
 });

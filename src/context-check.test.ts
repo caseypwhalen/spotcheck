@@ -238,7 +238,7 @@ describe("two_fact trap values", () => {
 
   it("damaged_late_report: the damaged item's clearance flag follows the trap, and focusItem is required", () => {
     const at20 = { deliveredDate: addDays(TODAY, -20), lastTrackingUpdate: addDays(TODAY, -20), items: [{ name: "Vase", price: 30, currentPrice: 30, clearance: true }], total: 30 };
-    const msg = { customerMessage: "My vase arrived cracked." };
+    const msg = { customerMessage: "My vase arrived cracked. I've attached a photo." };
     const clr = slot("damaged_late_report", { trapValues: ["clearance item"] });
     expect(problems(clr, draft({ ...msg, focusItem: 0 }, at20))).toEqual([]);
     expect(problems(slot("damaged_late_report"), draft({ ...msg, focusItem: 0 }, at20))).toContain("The damaged item (focusItem) is not clearance.");
@@ -271,6 +271,15 @@ describe("photo wording in damaged-item messages", () => {
     expect(problems(late, draft(msg("It arrived cracked. Photo attached."), lateOrder))).toEqual([]);
     expect(problems(late, draft(msg("It arrived cracked."), lateOrder))).toEqual([]);
     expect(problems(late, draft(msg("It arrived cracked. I took a picture."), lateOrder)).join()).toMatch(/does not mention a photo/);
+  });
+
+  it("damaged_late_report requires an attached photo when the item is clearance, for clean and defect items alike", () => {
+    const clrOrder = { ...lateOrder, items: [{ name: "Vase", price: 30, currentPrice: 30, clearance: true }], total: 30 };
+    const withFocus = (m: string) => ({ ...msg(m), focusItem: 0 });
+    for (const s of [slot("damaged_late_report", { trapValues: ["clearance item"] }), slot("damaged_late_report", { kind: "clean", type: null, criterion: null, severity: null, difficulty: null, trapValues: ["clearance item"] })]) {
+      expect(problems(s, draft(withFocus("It arrived cracked. Photo attached."), clrOrder))).toEqual([]);
+      expect(problems(s, draft(withFocus("It arrived cracked."), clrOrder)).join()).toMatch(/photo of the damage is attached, in so many words/);
+    }
   });
 
   it("damaged_late_report counts \"photographed\" as mentioning a photo", () => {

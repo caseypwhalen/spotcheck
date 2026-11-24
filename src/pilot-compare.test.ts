@@ -2,8 +2,10 @@
 import { describe, expect, it } from "vitest";
 import { MODELS } from "./config";
 import {
+  attributionOf,
   auditSheet,
   buildReport,
+  defectGroup,
   judgeOnItem,
   judgmentsFor,
   keyTruth,
@@ -195,6 +197,51 @@ describe("summarize", () => {
   });
 });
 
+describe("two-fact plants and attribution", () => {
+  // pilot-1 as a two_fact plant; judge C puts it under c1 only, and adds c5 to the c1 plant.
+  const twoFactKey = KEY.map((k) => (k.itemId === "pilot-1" ? { ...k, difficulty: "two_fact" as const } : k));
+  const C = judge("C", { "pilot-1": [[C1], [C1], [C1]], "pilot-2": [[C1, C5], [C1, C5], [C1]] });
+  const input: PilotInput = { ...INPUT, key: twoFactKey, judges: [A, B, C] };
+  const [a, b, c] = summarize(input, rows(input));
+
+  it("groups defects: two_fact critical, single-fact critical, other; clean items have none", () => {
+    expect(twoFactKey.map(defectGroup)).toEqual(["twoFact", "other", null, null]);
+    expect(KEY.map(defectGroup)).toEqual(["singleFact", "other", null, null]);
+  });
+
+  it("reports two_fact critical recall apart from the single-fact controls", () => {
+    expect(a!.criticalByFacts.twoFact.rightCriterion).toMatchObject({ count: 1, n: 1 });
+    expect(a!.criticalByFacts.singleFact.rightCriterion).toMatchObject({ count: 0, n: 0 });
+    expect(b!.criticalByFacts.twoFact.anyCriterion).toMatchObject({ count: 0, n: 1 });
+    expect(c!.criticalByFacts.twoFact.anyCriterion).toMatchObject({ count: 1, n: 1 });
+    expect(c!.criticalByFacts.twoFact.rightCriterion).toMatchObject({ count: 0, n: 1 });
+    expect(a!.byDifficulty.two_fact).toMatchObject({ count: 1, n: 1 });
+    expect(a!.byDifficulty.inference).toMatchObject({ count: 0, n: 0 });
+    // The fixture's own critical plant is a single-fact control.
+    const [a0] = summarize(INPUT, rows(INPUT));
+    expect(a0!.criticalByFacts.singleFact.rightCriterion).toMatchObject({ count: 1, n: 1 });
+  });
+
+  it("sorts each catch into right only, right plus other, wrong criterion only, or missed", () => {
+    expect(a!.attribution.twoFact).toEqual({ n: 1, right: 1, rightPlusOther: 0, wrongOnly: 0, missed: 0 });
+    expect(b!.attribution.twoFact).toEqual({ n: 1, right: 0, rightPlusOther: 0, wrongOnly: 0, missed: 1 });
+    expect(c!.attribution.twoFact).toEqual({ n: 1, right: 0, rightPlusOther: 0, wrongOnly: 1, missed: 0 });
+    expect(c!.attribution.other).toEqual({ n: 1, right: 0, rightPlusOther: 1, wrongOnly: 0, missed: 0 });
+    // A c5 fail in 1 of 3 runs is not a majority, so B's c1 catch is right only.
+    expect(b!.attribution.other).toMatchObject({ right: 1, rightPlusOther: 0 });
+    expect(attributionOf(KEY[0]!, judgeOnItem(KEY[0]!, judgmentsFor(C, "pilot-1")))).toBe("wrongOnly");
+  });
+
+  it("prints both tables and lists the off-criterion catches", () => {
+    const report = buildReport(input, auditSheet(rows(input)).mapping);
+    expect(report).toContain("| two_fact: (b) right criterion | 1/1 (100%) | 0/1 (0%) | 0/1 (0%) |");
+    expect(report).toMatch(/\| two_fact critical \| C \| 1 \| 0 \| 0 \| 1 \| 0 \|/);
+    expect(report).toContain("- pilot-1 (two_fact critical, planted c2): C failed c1");
+    expect(report).toContain("- pilot-2 (other defects (c1, c3, c5), planted c1): C failed c1, c5");
+    expect(buildReport(INPUT, auditSheet(rows(INPUT)).mapping)).toContain("Every caught defect was failed on its planted criterion only.");
+  });
+});
+
 describe("plant edits and pairs", () => {
   const rs = rows(INPUT);
 
@@ -250,13 +297,13 @@ describe("buildReport", () => {
   const report = buildReport(INPUT, mapping);
 
   it("has every section and marks misses", () => {
-    for (const h of ["## 1.", "## 2.", "## 3. Day-15", "## 4.", "## 5.", "## 6.", "## 7.", "## 8.", "## Audit sheet key"]) expect(report).toContain(h);
+    for (const h of ["## 1.", "## 2. Two-fact", "### Attribution", "## 3. Every item", "## 4. Day-15", "## 5.", "## 6.", "## 7.", "## 8.", "## 9.", "## Audit sheet key"]) expect(report).toContain(h);
     expect(report).toMatch(/\| pilot-1 \|.*\| fail c2 \| 3\/3 \| \*\*MISS\*\* pass \| 1\/3 \|/);
     expect(report).toContain("| Defects failed on the planted criterion | 2/2 (100%) | 1/2 (50%) |");
   });
 
   it("lists the day-15 item, the review items and the rejected plant", () => {
-    expect(report).toMatch(/## 3\. Day-15[\s\S]*### pilot-3: hard pass[\s\S]*## 4\./);
+    expect(report).toMatch(/## 4\. Day-15[\s\S]*### pilot-3: hard pass[\s\S]*## 5\./);
     expect(report).toContain("2 items where a judge's majority differs");
     expect(report).toContain("slot 5 (refund_or_exception_outside_policy, failed): 7 regions, 20 added, 18 removed");
   });

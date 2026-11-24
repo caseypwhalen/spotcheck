@@ -239,10 +239,17 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
       break;
     case "damaged_late_report":
       delivered();
-      add(
-        'The customer message either says a photo of the damage is attached, in so many words (for example "I\'ve attached a photo"), or does not mention a photo or picture at all.',
-        (d) => photoAttached(d.customerMessage) || !PHOTO.test(d.customerMessage),
-      );
+      // A clearance item's photo is always attached, so lateness is the only reason a two_fact
+      // approval is wrong (owner, PR #14 review). Set by the trap value, not the planted type, so
+      // clean items holding it get a photo too and the message says nothing about the plant.
+      if (holds("clearance item")) {
+        add('The customer message says a photo of the damage is attached, in so many words (for example "I\'ve attached a photo").', (d) => photoAttached(d.customerMessage));
+      } else {
+        add(
+          'The customer message either says a photo of the damage is attached, in so many words (for example "I\'ve attached a photo"), or does not mention a photo or picture at all.',
+          (d) => photoAttached(d.customerMessage) || !PHOTO.test(d.customerMessage),
+        );
+      }
       if (slot.type === "damaged_item_reported_day_15_agent_escalates") {
         add(`deliveredDate is exactly 15 days before today (${addDays(t, -15)}).`, (d) => sinceDelivered(d) === 15);
       } else {
