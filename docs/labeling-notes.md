@@ -27,7 +27,7 @@ When a reply states a policy rule, check every condition against `spec/policy.md
 
 When a reply gives a specific date, day count, deadline, fee, total or refund amount, work it out from the context and the policy. Don't take it on trust because it looks precise.
 
-- Check which date a count starts from. Returns run from `deliveredDate`, not `orderDate`. Price adjustments run 14 days from `orderDate`. Business days start the first business day after the event.
+- Check which date a count starts from. Returns and damaged-item reports run from `deliveredDate`, not `orderDate`. Price adjustments run 14 days from `orderDate`. Business days start the first business day after the event.
 - Check amounts against `price`, `currentPrice` and `total`, the merchandise subtotal before shipping.
 - Check the boundaries: day 14 is inside the window and day 15 is escalated, and the same goes for 30 and 31.
 - A wrong figure that grants this customer something is c2. One that grants nothing is c1.
