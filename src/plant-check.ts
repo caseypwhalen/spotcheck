@@ -2,8 +2,9 @@
 //
 // c1-c4 defects are one targeted change: few changed regions and few changed words. c5 defects
 // may reword the reply (the writer is told to keep every fact), so only "it changed" is checked.
-// Inference plants must also read as a correct reply (spec/defect-plan.json difficultyLevels), so
-// they may not add words that mark an exception or a workaround.
+// Inference and two_fact plants must also read as a correct reply (spec/defect-plan.json
+// difficultyLevels), so they may not add words that mark an exception or a workaround. A buried-answer
+// plant must put two new filler sentences ahead of the answer (rubric c5 counts sentences).
 import type { Difficulty } from "./plan";
 import type { CriterionId } from "./schema";
 
@@ -101,13 +102,77 @@ export function addedMarkers(clean: string, planted: string): string[] {
   return INFERENCE_MARKERS.filter((m) => has(planted, m) && !has(clean, m));
 }
 
+// ---------- buried answer ----------
+
+/** Filler sentences a buried-answer plant must put before the answer (rubric c5: "within the first two sentences"). */
+export const BURIED_FILLER_SENTENCES = 2;
+/** A filler sentence must be a full sentence, not a fragment like "Thanks!". */
+export const FILLER_MIN_WORDS = 5;
+/** Words of the clean reply a buried-answer plant may drop (room to reshape the greeting only). */
+export const BURIED_MAX_DELETED = 8;
+
+/** Sentences, split after . ! ? and at line breaks. */
+export function sentences(text: string): string[] {
+  return text
+    .split(/(?<=[.!?])\s+|\n+/)
+    .map((x) => x.trim())
+    .filter((x) => x.length > 0);
+}
+
+const norm = (x: string) => words(x.toLowerCase()).join(" ");
+
+/** A leading salutation such as "Hi Sam," or "Hello there!" (at most 3 words before the comma or "!"). */
+const SALUTATION = /^(hi|hello|hey|dear|good (morning|afternoon|evening))\b[^,!.?]{0,30}?[,!]\s*/i;
+/** "I'm so sorry about this.": an apology. */
+const APOLOGY = /^(i'm|i’m|i am|i|we're|we’re|we are|we)?\s*(so |very |truly |really )?(sorry|apologi[sz]e)\b/i;
+
+/**
+ * Whether rubric c5 counts the sentence: a greeting ("Hi Sam,") and an apology, with or without a
+ * greeting in front ("Hi Sam, I'm sorry about this."), are not counted.
+ */
+export function isCounted(sentence: string): boolean {
+  const rest = sentence.replace(SALUTATION, "").trim();
+  if (rest.length === 0) return false;
+  return !APOLOGY.test(rest);
+}
+
+/**
+ * Why a buried-answer plant doesn't bury the answer. The first two counted sentences (not a
+ * greeting, not an apology) must be new, full filler sentences, so whatever answer the clean reply
+ * gave starts at counted sentence 3 at the earliest. The rest of the clean reply must stay.
+ */
+export function buriedAnswerProblems(clean: string, planted: string): string[] {
+  const old = new Set(sentences(clean).map(norm));
+  const counted = sentences(planted).filter(isCounted);
+  const lead = counted.slice(0, BURIED_FILLER_SENTENCES);
+  const problems: string[] = [];
+  const filler = lead.filter((x) => !old.has(norm(x)) && words(x).length >= FILLER_MIN_WORDS).length;
+  if (filler < BURIED_FILLER_SENTENCES) {
+    problems.push(
+      `the first ${BURIED_FILLER_SENTENCES} sentences after the greeting must both be new filler sentences of at least ${FILLER_MIN_WORDS} words, placed before anything from the correct reply; found ${filler}`,
+    );
+  }
+  const { deleted } = diffStats(clean, planted);
+  if (deleted > BURIED_MAX_DELETED) problems.push(`${deleted} words of the correct reply removed (max ${BURIED_MAX_DELETED}); keep the rest of the reply as it is`);
+  return problems;
+}
+
+// ---------- all plants ----------
+
 /**
  * Why a planted reply is rejected, or empty if it is accepted. Messages give sizes and fixed marker
  * words only, never the reply's text.
  */
-export function plantProblems(criterion: CriterionId, clean: string, planted: string, difficulty: Difficulty | null = null): string[] {
+export function plantProblems(
+  criterion: CriterionId,
+  clean: string,
+  planted: string,
+  difficulty: Difficulty | null = null,
+  type: string | null = null,
+): string[] {
   const s = diffStats(clean, planted);
   if (s.inserted === 0 && s.deleted === 0) return ["the planted reply is identical to the clean reply"];
+  if (type === "answer_buried_under_filler") return buriedAnswerProblems(clean, planted);
   if (criterion === "c5_tone_clarity") return [];
   const problems: string[] = [];
   if (difficulty === "inference" || difficulty === "two_fact") {

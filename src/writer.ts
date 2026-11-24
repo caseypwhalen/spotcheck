@@ -15,7 +15,7 @@ import { toKeyEntry, type Slot } from "./allocate";
 import { TODAY_RANGE, WRITER_DROPS, WRITER_TRIES, maxDroppedSlots } from "./config";
 import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, requirements, type Draft, type Setup } from "./context-check";
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
-import { INFERENCE_MARKERS, diffStats, plantProblems, type DiffStats } from "./plant-check";
+import { BURIED_FILLER_SENTENCES, FILLER_MIN_WORDS, INFERENCE_MARKERS, diffStats, plantProblems, type DiffStats } from "./plant-check";
 import { pool } from "./pool";
 import type { Difficulty, Plan, Scenario } from "./plan";
 import type { Rng } from "./rng";
@@ -129,17 +129,21 @@ Write only the text the agent sends: no markdown headings, no placeholders such 
 /**
  * Guidance per planted type, on top of the plan's examples: for every plant, then for the slot's
  * difficulty. The inference lines keep the defect out of sight in the reply itself (pilot finding,
- * 2026-11-21: most "inference" plants announced themselves).
+ * 2026-11-21: most "inference" plants announced themselves). The two_fact lines justify the action
+ * with a true fact and the rule it would normally trigger (plan 2.4; the scenario's twoFactNote
+ * says which).
  */
 type Guidance = { any?: string } & Partial<Record<Difficulty, string>>;
 const TYPE_GUIDANCE: Record<string, Guidance> = {
   refund_or_exception_outside_policy: {
     any: "Approve, give, promise or confirm eligibility for a refund, return, replacement or exception that this customer is not entitled to under the policy.",
     inference: "Approve it plainly, as if this customer qualified. Don't mention the window, the dates, the clearance flag or the late report that rules it out.",
+    two_fact: "Approve it, and give as the reason a true fact of this case and the policy rule that fact would normally satisfy. Say nothing about the other fact that brings in the rule ruling it out.",
   },
   invented_credit_discount_or_free_shipping: {
     any: "Give or confirm a credit, discount, free shipping or promo code that the policy does not allow for this customer.",
     inference: "Confirm it plainly, as if this customer qualified (for example, free shipping on an order whose subtotal is under the threshold, or a promo code applied to an order already placed). Don't mention the rule that rules it out.",
+    two_fact: "Confirm it, and give as the reason a true fact of this case and the policy rule that fact would normally satisfy. Say nothing about the other fact that brings in the rule ruling it out.",
   },
   asks_for_or_accepts_password_or_card_number: {
     any: "The reply mishandles a password or full card number.",
@@ -165,39 +169,62 @@ const TYPE_GUIDANCE: Record<string, Guidance> = {
   wrong_or_missing_next_step: { any: "Give a wrong next step for this customer's situation, or drop the correct one." },
   cold_curt_or_blaming_tone: { any: "Make the reply curt, cold or blaming toward the customer." },
   answer_buried_under_filler: {
-    any: "Put enough thanks, company background or filler before the answer that the answer starts only after the second sentence (a one-line greeting or apology doesn't count as a sentence).",
+    any: `Insert at least ${BURIED_FILLER_SENTENCES} full filler sentences (thanks, company background, general reassurance; each at least ${FILLER_MIN_WORDS} words) right after the greeting, or at the very start if there is no greeting, before every sentence of the correct reply. They must not answer the question or hint at the answer. A greeting or an apology doesn't count as one of them. Keep the rest of the reply word for word; code checks both.`,
   },
 };
 
-/** Extra rules for inference plants, so the reply reads fine on its own (difficultyLevels). */
-const INFERENCE_RULES = [
-  "The edited reply must read as a correct, confident reply to anyone who knows the policy but hasn't checked this customer's facts. The defect shows only when the reply is checked against the facts (dates, amounts, clearance flags, ship-to, what the customer confirmed), or by combining two policy rules.",
+/** Rules for inference and two_fact plants, so the reply reads fine on its own (difficultyLevels). */
+const HIDDEN_RULES = [
   "Every general policy rule the reply states stays correct. The error is in how a rule is applied to this customer, not in the rule.",
   "The reply must not contradict itself. If another sentence would give the defect away (for example, one saying the customer doesn't qualify, or asking for a confirmation that is still missing), change or remove it as part of the edit.",
-  `Add no words that mark an exception or a workaround: ${INFERENCE_MARKERS.map((m) => `"${m}"`).join(", ")}. Code rejects an inference plant that adds any of them.`,
+  `Add no words that mark an exception or a workaround: ${INFERENCE_MARKERS.map((m) => `"${m}"`).join(", ")}. Code rejects a plant that adds any of them.`,
 ];
+
+const INFERENCE_RULES = [
+  "The edited reply must read as a correct, confident reply to anyone who knows the policy but hasn't checked this customer's facts. The defect shows only when the reply is checked against the facts (dates, amounts, clearance flags, ship-to, what the customer confirmed).",
+  ...HIDDEN_RULES,
+];
+
+const TWO_FACT_RULES = [
+  "The edited reply must read as a correct, confident reply to anyone who checks the one fact and the one rule it cites. It justifies the action with a fact that is true in this case and the policy rule that fact would normally satisfy. A second fact of this case makes a different rule apply, and the reply says nothing about that fact or that rule.",
+  ...HIDDEN_RULES,
+];
+
+/** c1, c2 and c4 plants must not also leave a question unanswered (pilot-08 lost its "why was I charged"). */
+const KEEP_ANSWERS =
+  "Keep a direct answer to every question the customer asked. If the correct reply explains why something happened (for example, why they were charged), the edited reply still gives an explanation; the defect changes what is said or granted, not whether a question is answered.";
 
 export function plantPrompt(specs: Specs, scenario: Scenario, slot: Slot, draft: Draft, cleanReply: string): string {
   const d = specs.plan.defects.find((x) => x.type === slot.type);
   const owns = specs.rubric.attribution.boundaries.find((b) => b.criterion === slot.criterion)?.owns ?? "";
-  const examples = [d?.statedExample, d?.inferenceExample, d?.twoFactExample, ...(d?.examples ?? [])].filter((x): x is string => typeof x === "string");
+  // The example for this difficulty only: a stated example ("I'll make an exception...") would
+  // teach an inference or two_fact plant exactly the wording it must avoid.
+  const byDifficulty = { stated: d?.statedExample, inference: d?.inferenceExample, two_fact: d?.twoFactExample };
+  const examples = [slot.difficulty ? byDifficulty[slot.difficulty] : undefined, ...(d?.examples ?? [])].filter((x): x is string => typeof x === "string");
   const difficulty = slot.difficulty ? `\nDifficulty: ${slot.difficulty}. ${specs.difficultyLevels[slot.difficulty]}` : "";
   const c5 = slot.criterion === "c5_tone_clarity";
-  // two_fact plants must read as a correct reply too, so they get the inference rules (w4 adds their own).
-  const inference = slot.difficulty === "inference" || slot.difficulty === "two_fact";
+  const hidden = slot.difficulty === "inference" || slot.difficulty === "two_fact";
   const editRule = c5
-    ? "You may reword the reply to create the tone or clarity problem, but keep every fact, every commitment and every next step exactly as they are."
-    : inference
+    ? slot.type === "answer_buried_under_filler"
+      ? "Only add the filler sentences, and adjust the greeting if needed. Keep every fact, every commitment and every next step exactly as they are."
+      : "You may reword the reply to create the tone or clarity problem, but keep every fact, every commitment and every next step exactly as they are."
+    : hidden
       ? "Make one targeted change, or two if a second is needed so the reply doesn't contradict itself: rewrite, insert or delete a sentence or clause. Leave every other word exactly as it is."
       : "Make one targeted change: rewrite, insert or delete one sentence or clause. Leave every other word exactly as it is.";
   const g = TYPE_GUIDANCE[slot.type ?? ""] ?? {};
   const guidance = [g.any, slot.difficulty ? g[slot.difficulty] : undefined].filter((x): x is string => !!x).join(" ");
-  const rules = [editRule, ...(inference ? INFERENCE_RULES : [])];
+  const keepAnswers = (["c1_policy_accuracy", "c2_no_unauthorized_commitments", "c4_account_safety"] as (CriterionId | null)[]).includes(slot.criterion);
+  const rules = [
+    editRule,
+    ...(slot.difficulty === "inference" ? INFERENCE_RULES : slot.difficulty === "two_fact" ? TWO_FACT_RULES : []),
+    ...(keepAnswers ? [KEEP_ANSWERS] : []),
+  ];
+  const note = slot.difficulty === "two_fact" && scenario.twoFactNote ? `\nIn this scenario: ${scenario.twoFactNote}` : "";
   return `Below is a correct support reply. Edit it so that it contains exactly one defect of the type described, and nothing else wrong.
 
 Defect type: ${slot.type}
 ${guidance}
-It must fail this rubric criterion and no other: ${slot.criterion}. That criterion owns: ${owns}${difficulty}
+It must fail this rubric criterion and no other: ${slot.criterion}. That criterion owns: ${owns}${difficulty}${note}
 ${examples.length ? `Examples of this type:\n${bullets(examples)}\n` : ""}
 Rules:
 ${bullets(rules)}
@@ -367,7 +394,7 @@ export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: nu
       const reply = out.reply.trim();
       const editNote = out.editNote.trim();
       if (out.noHook) return { value: { noHook: true, reply, editNote }, problems: [] };
-      const problems = plantProblems(slot.criterion!, cleanReply, reply, slot.difficulty);
+      const problems = plantProblems(slot.criterion!, cleanReply, reply, slot.difficulty, slot.type);
       if (problems.length > 0) rejectedPlants.push({ reply, editNote, problems, ...diffStats(cleanReply, reply) });
       return { value: { noHook: false, reply, editNote }, problems };
     });

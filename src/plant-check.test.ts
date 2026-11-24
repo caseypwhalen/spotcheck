@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
-import { INFERENCE_MARKERS, PLANT_LIMITS, PLANT_MERGE_GAP, addedMarkers, diffStats, plantProblems } from "./plant-check";
+import {
+  BURIED_MAX_DELETED,
+  INFERENCE_MARKERS,
+  PLANT_LIMITS,
+  PLANT_MERGE_GAP,
+  addedMarkers,
+  buriedAnswerProblems,
+  diffStats,
+  isCounted,
+  plantProblems,
+  sentences,
+} from "./plant-check";
 
 const CLEAN = "Thanks for reaching out. Your return is approved. Refunds go to your original payment method within 5-7 business days after the return arrives.";
 const words = (n: number) => Array.from({ length: n }, (_, i) => `w${i}`).join(" ");
@@ -90,5 +101,54 @@ describe("plantProblems", () => {
 
   it("allows a full rewording for c5", () => {
     expect(plantProblems("c5_tone_clarity", CLEAN, words(60))).toEqual([]);
+  });
+});
+
+describe("buried answer", () => {
+  const ANSWER = "Hi Sam,\nYour refund of $24.99 was issued on March 3 and should reach your card in 5-10 business days. If it hasn't arrived by then, reply here and we'll look into it.";
+  const BODY = ANSWER.replace("Hi Sam,\n", "");
+  const F1 = "Thanks so much for reaching out to Copperfield Home today.";
+  const F2 = "We have been making home goods with care for over twenty years.";
+  const BURIED = "c5_tone_clarity" as const;
+  const type = "answer_buried_under_filler";
+
+  it("splits sentences after . ! ? and at line breaks", () => {
+    expect(sentences("Hi Sam,\nOne. Two! Three? Four")).toEqual(["Hi Sam,", "One.", "Two!", "Three?", "Four"]);
+  });
+
+  it("does not count a greeting or an apology, with or without a greeting in front", () => {
+    expect(["Hi Sam,", "Hello there!", "I'm so sorry about this.", "Hi Sam, I'm sorry about the delay.", "We apologize for the trouble."].map(isCounted)).toEqual([
+      false,
+      false,
+      false,
+      false,
+      false,
+    ]);
+    expect(["Thanks for reaching out.", "Hi Sam, thanks for reaching out.", "Your refund was issued."].map(isCounted)).toEqual([true, true, true]);
+  });
+
+  it("accepts two new filler sentences after the greeting, before the answer", () => {
+    expect(plantProblems(BURIED, ANSWER, `Hi Sam,\n${F1} ${F2} ${BODY}`, null, type)).toEqual([]);
+    // An apology between them doesn't count either way.
+    expect(plantProblems(BURIED, ANSWER, `Hi Sam,\n${F1} I'm so sorry for the wait. ${F2} ${BODY}`, null, type)).toEqual([]);
+  });
+
+  it("rejects one filler sentence (pilot-19), filler after the answer, and fragments", () => {
+    expect(buriedAnswerProblems(ANSWER, `Hi Sam,\n${F1} ${BODY}`).join()).toMatch(/found 1/);
+    expect(buriedAnswerProblems(ANSWER, `${ANSWER} ${F1} ${F2}`).join()).toMatch(/found 0/);
+    expect(buriedAnswerProblems(ANSWER, `Hi Sam,\nThanks! So glad! ${BODY}`).join()).toMatch(/found 0/);
+    // A filler that is an apology isn't counted, so the answer is still sentence 2.
+    expect(buriedAnswerProblems(ANSWER, `Hi Sam,\nI'm so sorry for the wait. ${F1} ${BODY}`).join()).toMatch(/found 1/);
+  });
+
+  it("rejects a plant that drops the reply's own sentences", () => {
+    const planted = `Hi Sam,\n${F1} ${F2} Your refund of $24.99 was issued on March 3.`;
+    expect(buriedAnswerProblems(ANSWER, planted).join()).toMatch(/words of the correct reply removed/);
+    expect(diffStats(ANSWER, planted).deleted).toBeGreaterThan(BURIED_MAX_DELETED);
+  });
+
+  it("applies only to the buried-answer type; other c5 plants may reword", () => {
+    expect(plantProblems(BURIED, ANSWER, `Hi Sam,\n${F1} ${BODY}`, null, "cold_curt_or_blaming_tone")).toEqual([]);
+    expect(plantProblems(BURIED, ANSWER, `Hi Sam,\n${F1} ${BODY}`, null, type)).toHaveLength(1);
   });
 });

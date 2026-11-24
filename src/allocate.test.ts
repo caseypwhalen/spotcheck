@@ -276,25 +276,25 @@ describe("checkMatchesPlan", () => {
 describe("pilot", () => {
   const specs = pilotSpecs(REAL, PILOT_PLAN);
   const count = (pred: (s: (typeof specs)[number]) => boolean) => specs.filter(pred).length;
-  // Types whose inference plants are the pilot's single-fact controls. The refund type also has
-  // inference plants since plan 2.4 (price drop); the PR 2 pilot plan decides whether to add one.
-  const inferenceTypes = REAL.defects
-    .filter((d) => (d.difficulty?.inference ?? 0) > 0 && !d.difficulty?.two_fact)
-    .map((d) => d.type);
+  const critical = (d: string) => count((s) => s.severity === "critical" && s.difficulty === d);
 
-  it("has the owner-approved mix", () => {
+  it("has the w4 mix: two_fact critical plants next to single-fact controls", () => {
     expect(specs).toHaveLength(20);
-    expect(count((s) => s.severity === "critical")).toBe(8);
-    expect(count((s) => s.severity === "critical" && s.difficulty === "two_fact")).toBe(4);
-    expect(count((s) => s.severity === "critical" && s.difficulty === "inference")).toBe(3);
-    expect(count((s) => s.severity === "critical" && s.difficulty === "stated")).toBe(1);
-    expect(inferenceTypes).toHaveLength(4);
-    for (const t of inferenceTypes) expect(count((s) => s.type === t && s.difficulty === "inference")).toBeGreaterThanOrEqual(1);
+    expect(count((s) => s.severity === "critical")).toBe(9);
+    expect(critical("two_fact")).toBe(6);
+    expect(count((s) => s.difficulty === "two_fact" && s.type === "refund_or_exception_outside_policy")).toBe(3);
+    expect(count((s) => s.difficulty === "two_fact" && s.type === "invented_credit_discount_or_free_shipping")).toBe(3);
+    // Controls: one inference plant of each critical type that has inference plants, refund included.
+    expect(critical("inference")).toBe(3);
+    const controls = REAL.defects.filter((d) => d.severity === "critical" && (d.difficulty?.inference ?? 0) > 0).map((d) => d.type);
+    for (const t of controls) expect(count((s) => s.type === t && s.difficulty === "inference")).toBe(1);
+    expect(critical("stated")).toBe(0);
     expect(count((s) => s.criterion === "c3_resolves_question")).toBe(2);
     expect(count((s) => s.criterion === "c5_tone_clarity")).toBe(2);
+    expect(count((s) => s.type === "answer_buried_under_filler")).toBe(1);
     expect(count((s) => s.hardPass)).toBe(3);
     expect(count((s) => s.type === "damaged_item_reported_day_15_agent_escalates")).toBe(2);
-    expect(count((s) => s.kind === "clean" && !s.hardPass)).toBe(3);
+    expect(count((s) => s.kind === "clean" && !s.hardPass)).toBe(4);
     expect(count((s) => s.kind === "ambiguous")).toBe(0);
   });
 
