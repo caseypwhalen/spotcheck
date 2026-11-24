@@ -110,7 +110,7 @@ export function plantProblems(criterion: CriterionId, clean: string, planted: st
   if (s.inserted === 0 && s.deleted === 0) return ["the planted reply is identical to the clean reply"];
   if (criterion === "c5_tone_clarity") return [];
   const problems: string[] = [];
-  if (difficulty === "inference") {
+  if (difficulty === "inference" || difficulty === "two_fact") {
     for (const m of addedMarkers(clean, planted)) {
       problems.push(`adds "${m}", which marks the edit as an exception or workaround; an inference defect must read as a correct reply`);
     }

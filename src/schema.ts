@@ -146,7 +146,7 @@ export const KeyEntry = z
     /** The planted criterion for defects, the probed criterion for ambiguous items, null for clean. */
     criterion: CriterionId.nullable(),
     severity: Severity.nullable(),
-    difficulty: z.enum(["stated", "inference"]).nullable(),
+    difficulty: z.enum(["stated", "inference", "two_fact"]).nullable(),
     hardPass: z.boolean(),
     /** The scenario the item is set in. Every item has one, clean or not. */
     scenario: ScenarioId,

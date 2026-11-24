@@ -176,6 +176,8 @@ describe("KeyEntry", () => {
     expect(KeyEntry.safeParse(clean).success).toBe(true);
     expect(KeyEntry.safeParse({ ...clean, defectType: "hp_type", hardPass: true }).success).toBe(true);
     expect(KeyEntry.safeParse({ ...defect, kind: "ambiguous", severity: null, difficulty: null }).success).toBe(true);
+    expect(KeyEntry.safeParse({ ...defect, difficulty: "two_fact" }).success).toBe(true);
+    expect(KeyEntry.safeParse({ ...defect, difficulty: "two-fact" }).success).toBe(false);
   });
 
   it("rejects inconsistent entries", () => {

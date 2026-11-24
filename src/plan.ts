@@ -9,7 +9,7 @@ import { CriterionId, Severity, Topic } from "./schema";
 
 // ---------- shape ----------
 
-const Difficulty = z.enum(["stated", "inference"]);
+const Difficulty = z.enum(["stated", "inference", "two_fact"]);
 export type Difficulty = z.infer<typeof Difficulty>;
 const Count = z.number().int().nonnegative();
 const Name = z.string().min(1);
@@ -18,6 +18,8 @@ const TrapNeed = z.strictObject({
   type: Name,
   difficulty: Difficulty.nullable(),
   holdsAnyOf: z.array(Name).optional(),
+  /** Values the item must not hold; may be combined with holdsAnyOf. */
+  holdsNoneOf: z.array(Name).optional(),
   holdsNone: z.literal(true).optional(),
 });
 export type TrapNeed = z.infer<typeof TrapNeed>;
@@ -30,7 +32,11 @@ const Scenario = z.strictObject({
   cleanReplyMust: Name,
   trapValues: z.array(Name).min(1).optional(),
   trapMode: z.literal("exactlyOne").optional(),
+  /** Groups of trap values that no item holds together. */
+  neverTogether: z.array(z.array(Name).min(2)).optional(),
   trapNeeds: z.array(TrapNeed).optional(),
+  /** What a two_fact plant looks like in this scenario. Prose for the plant prompt only. */
+  twoFactNote: Name.optional(),
   canHost: z.strictObject({
     defects: z.array(z.strictObject({ type: Name, difficulty: Difficulty.nullable() })),
     ambiguous: z.array(Name),
@@ -53,6 +59,12 @@ const PlanShape = z.object({
       severity: Severity,
       count: Count,
       difficulty: z.partialRecord(Difficulty, Count).nullable(),
+      // Declared so parsing keeps them: an undeclared key is dropped, and until plan 2.4 these
+      // examples silently never reached the plant prompt.
+      statedExample: Name.optional(),
+      inferenceExample: Name.optional(),
+      twoFactExample: Name.optional(),
+      examples: z.array(Name).optional(),
     }),
   ),
   ambiguous: z.array(z.object({ type: Name, count: Count, probes: CriterionId })),
@@ -167,7 +179,8 @@ export function trapCombos(s: Scenario): string[][] {
   if (s.trapMode === "exactlyOne") return s.trapValues.map((v) => [v]);
   let combos: string[][] = [[]];
   for (const v of s.trapValues) combos = combos.flatMap((c) => [c, [...c, v]]);
-  return combos;
+  const clash = (c: string[]) => (s.neverTogether ?? []).some((group) => group.filter((v) => c.includes(v)).length > 1);
+  return combos.filter((c) => !clash(c));
 }
 
 export function trapNeedFor(s: Scenario, spec: SlotSpec): TrapNeed | undefined {
@@ -180,7 +193,7 @@ export function allowedTrapCombos(s: Scenario, spec: SlotSpec): string[][] {
   const combos = trapCombos(s);
   if (!need) return combos;
   if (need.holdsNone) return combos.filter((c) => c.length === 0);
-  return combos.filter((c) => c.some((v) => need.holdsAnyOf!.includes(v)));
+  return combos.filter((c) => c.some((v) => need.holdsAnyOf!.includes(v)) && !c.some((v) => need.holdsNoneOf?.includes(v)));
 }
 
 // ---------- consistency ----------
@@ -261,10 +274,14 @@ export function planProblems(plan: Plan): string[] {
   // Trap fields
   for (const s of plan.scenarios) {
     if (!s.trapValues) {
-      if (s.trapMode || s.trapNeeds) add(`${s.id}: trapMode or trapNeeds without trapValues`);
+      if (s.trapMode || s.trapNeeds || s.neverTogether) add(`${s.id}: trapMode, trapNeeds or neverTogether without trapValues`);
       continue;
     }
     if (new Set(s.trapValues).size !== s.trapValues.length) add(`${s.id}: trapValues repeat`);
+    if (s.neverTogether && s.trapMode === "exactlyOne") add(`${s.id}: neverTogether is redundant when every item holds exactly one value`);
+    for (const group of s.neverTogether ?? []) {
+      for (const v of group) if (!s.trapValues.includes(v)) add(`${s.id}: neverTogether names unknown trap value "${v}"`);
+    }
     const needKeys = new Set<string>();
     for (const need of s.trapNeeds ?? []) {
       const where = `${s.id}: trapNeeds ${need.type}/${need.difficulty}`;
@@ -278,7 +295,12 @@ export function planProblems(plan: Plan): string[] {
       if (!hostable) add(`${where} names a type this scenario cannot host`);
       if ((need.holdsAnyOf === undefined) === (need.holdsNone === undefined)) add(`${where} needs exactly one of holdsAnyOf and holdsNone`);
       if (need.holdsAnyOf?.length === 0) add(`${where} has an empty holdsAnyOf`);
-      for (const v of need.holdsAnyOf ?? []) if (!s.trapValues.includes(v)) add(`${where} names unknown trap value "${v}"`);
+      const named = [...(need.holdsAnyOf ?? []), ...(need.holdsNoneOf ?? [])];
+      for (const v of named) if (!s.trapValues.includes(v)) add(`${where} names unknown trap value "${v}"`);
+      if (need.holdsNoneOf && need.holdsNone) add(`${where}: holdsNoneOf is redundant with holdsNone`);
+      // Only for an otherwise well-formed need, so one mistake gives one message.
+      const wellFormed = need.holdsAnyOf?.length && !need.holdsNone && named.every((v) => s.trapValues!.includes(v));
+      if (spec && wellFormed && allowedTrapCombos(s, spec).length === 0) add(`${where} allows no set of trap values`);
       if (need.holdsNone && s.trapMode === "exactlyOne") add(`${where}: holdsNone is impossible when every item holds exactly one value`);
     }
   }

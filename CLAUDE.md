@@ -97,7 +97,8 @@ labels/changes.jsonl  every label change after a freeze, with reason
   - All dates (`today`, `orderDate`, `deliveredDate`, `lastTrackingUpdate`) are `YYYY-MM-DD`.
   - `total` is the merchandise subtotal: the sum of item prices, before shipping.
   - `currentPrice` is the item's price today. It equals `price` when nothing has changed, so a price-adjustment refund can be checked against the facts rather than the customer's claim.
-- **KeyEntry** (key only): `itemId, kind (defect|ambiguous|clean), defectType, criterion, severity, difficulty (stated|inference|null), hardPass (true|false), scenario, trapValues, seedHash`
+- **KeyEntry** (key only): `itemId, kind (defect|ambiguous|clean), defectType, criterion, severity, difficulty (stated|inference|two_fact|null), hardPass (true|false), scenario, trapValues, seedHash`
+  - `two_fact` (plan 2.4): the reply uses a true case fact to justify an action that would ordinarily be appropriate, and a second case fact makes a different policy rule apply and changes the correct action. Used for the refund and credit critical types. Single-fact controls: the refund type's `inference` plants (price drop past 14 days), and the password and order-details types (`stated`/`inference`). A judge may catch a two_fact plant from the decisive fact alone, so the report describes the result as "whether judges catch a plausible but misapplied rule", not as proof that judges combine two facts.
   - `scenario` is one of the scenario IDs in `spec/defect-plan.json`. `trapValues` are the scenario's trap values the item holds; they live only in the key, never on the item.
   - `seedHash` identifies the seed that produced the key without revealing it. The seed itself is `SPOTCHECK_SEED` in `.env`, set once by Casey and never printed.
 - **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail.
@@ -144,7 +145,7 @@ A "positive" means *the reply fails this criterion* (a defect is present).
   - (a) needs a majority fail on at least one criterion. An item-level fail without one, or a review, does not count as detected.
   - (b) needs a majority fail on every one of the item's critical criteria.
   - (c) needs at least 2 valid runs that each fail all of the item's critical criteria and mark the item critical.
-- Critical recall is also broken out by difficulty (stated vs. inference) and by defect type.
+- Critical recall is also broken out by difficulty (stated, inference, two_fact) and by defect type.
 - If a workflow would escalate only on judgments marked critical, level (c) is the number that governs it. The report says this next to the headline.
 - **Single-reviewer baseline with owner adjudication**: the same recall numbers for Casey's blind labels against truth. Casey also sets truth, so this baseline is not independent; the report discloses that.
 - **Three runs per judge, majority verdict.** The headline therefore describes a three-call system; per-run numbers are listed under it.
