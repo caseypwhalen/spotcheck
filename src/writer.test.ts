@@ -6,6 +6,7 @@ import { WRITER_DROPS, WRITER_TRIES, maxDroppedSlots } from "./config";
 import { addDays } from "./context-check";
 import { BadResponseError, envValue, type StructuredCall, type Usage } from "./llm";
 import { ORDINARY_CLEAN, loadPlan } from "./plan";
+import { CUTOFF_PROBLEM } from "./reply-check";
 import { createRng, seedHash } from "./rng";
 import { Context, Item, KeyEntry } from "./schema";
 import { cleanPrompt, contextPrompt, makeSetups, plantPrompt, writeSet, type Specs, type WriterDeps } from "./writer";
@@ -309,6 +310,46 @@ describe("writeSet", () => {
     expect(set.log[0]).toMatchObject({ outcome: "kept", editNote: "two fillers" });
   });
 
+  describe("the 1 pm ET expedited cutoff", () => {
+    /** The default draft, shipped expedited and still in transit. */
+    const expedited = (p: string) => {
+      const d = draftFor(p);
+      return { ...d, context: { ...d.context, order: { ...d.context.order, shipping: "expedited" as const } } };
+    };
+    const NO_CUTOFF = "Expedited shipping takes 1-2 business days, so your tray should arrive soon.";
+    const WITH_CUTOFF = "Expedited shipping takes 1-2 business days for orders placed by 1 pm ET, so your tray should arrive soon.";
+
+    it("retries a clean reply that gives the expedited speed without the cutoff", async () => {
+      const onRetry = vi.fn();
+      const f = fake({ context: expedited, clean: (_p, n) => ({ reply: n === 1 ? NO_CUTOFF : WITH_CUTOFF }) });
+      const set = await writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+      expect(f.counts.clean).toBe(2);
+      expect(onRetry.mock.calls[0]![2]).toEqual([CUTOFF_PROBLEM]);
+      expect(set.items[0]!.reply).toBe(WITH_CUTOFF);
+    });
+
+    it("retries a plant that drops the cutoff when the defect is about something else", async () => {
+      const onRetry = vi.fn();
+      const f = fake({
+        context: expedited,
+        clean: () => ({ reply: WITH_CUTOFF }),
+        plant: (_p, n) => ({ noHook: false, reply: `${n === 1 ? NO_CUTOFF : WITH_CUTOFF} I've added a 10% credit.`, editNote: n === 1 ? "dropped cutoff" : "credit" }),
+      });
+      const set = await writeSet(SPECS, [DEFECT], "pilot", rng(), HASH, deps(f.call, { onRetry }), 1);
+      expect(f.counts.plant).toBe(2);
+      expect(onRetry.mock.calls[0]![2]).toContain(CUTOFF_PROBLEM);
+      expect(set.log[0]!.rejectedPlants.map((r) => r.editNote)).toEqual(["dropped cutoff"]);
+    });
+
+    it("lets a cutoff defect drop the cutoff", async () => {
+      const cutoffDefect: Slot = { ...DEFECT, type: "wrong_shipping_cost_speed_or_cutoff", criterion: "c1_policy_accuracy", severity: "major", difficulty: "stated" }; // scenario kept from DEFECT so the fake draft passes; only the type matters here
+      const f = fake({ context: expedited, clean: () => ({ reply: WITH_CUTOFF }), plant: () => ({ noHook: false, reply: NO_CUTOFF, editNote: "dropped cutoff" }) });
+      const set = await writeSet(SPECS, [cutoffDefect], "pilot", rng(), HASH, deps(f.call), 1);
+      expect(f.counts.plant).toBe(1);
+      expect(set.log[0]).toMatchObject({ outcome: "kept", plantedReply: NO_CUTOFF });
+    });
+  });
+
   it("counts the usage of an unusable response, then retries", async () => {
     const spend = vi.fn();
     const f = fake({
@@ -455,5 +496,6 @@ describe("cleanPrompt", () => {
     const p = cleanPrompt(scenario, CLEAN, { today: "2026-06-17", hasOrder: true, length: "short", warmth: "plain" }, draft);
     expect(p).toMatch(/photo as received only if the customer says it is attached/);
     expect(p).toMatch(/a warning the policy requires, may come first/);
+    expect(p).toMatch(/never show the time an order was placed[\s\S]*conditional on the order having been placed by 1 pm ET/);
   });
 });

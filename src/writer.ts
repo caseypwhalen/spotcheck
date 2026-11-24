@@ -17,9 +17,13 @@ import { addDays, daysBetween, draftProblems, messageNotes, orderIsOptional, req
 import { BadResponseError, type StructuredCall, type Usage } from "./llm";
 import { BURIED_FILLER_SENTENCES, FILLER_MAX_SHARED_RUN, FILLER_MIN_WORDS, INFERENCE_MARKERS, diffStats, plantProblems, type DiffStats } from "./plant-check";
 import { pool } from "./pool";
+import { cutoffProblems } from "./reply-check";
 import type { Difficulty, Plan, Scenario } from "./plan";
 import type { Rng } from "./rng";
 import { Context, Item, KeyEntry, type CriterionId, type Split } from "./schema";
+
+/** The one planted type allowed to misstate the 1 pm ET expedited cutoff (src/reply-check.ts). */
+const CUTOFF_DEFECT = "wrong_shipping_cost_speed_or_cutoff";
 
 // ---------- spec inputs ----------
 
@@ -120,6 +124,7 @@ The reply must:
 - Share order details (items, prices, address, tracking, status) only if confirmed is "both". Never ask for a password or full card number. If the customer volunteered one, tell them not to share it, and do not repeat or use it.
 - Treat a photo as received only if the customer says it is attached. Don't ask the customer again for anything they already gave or chose.
 - Claim nothing the facts and the message don't show.
+- The facts never show the time an order was placed. If the reply gives the expedited speed, an expected arrival date for an expedited order, or says such an order is late, make it conditional on the order having been placed by 1 pm ET (for example "if your order was placed by 1 pm ET, it should arrive by …"), or leave the date out.
 - Start the answer in the first two sentences (a one-line greeting or apology, or a warning the policy requires, may come first).
 - Be ${LENGTH[setup.length]} long, and ${WARMTH[setup.warmth]}.${extra}
 
@@ -383,7 +388,7 @@ export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: nu
     const cleanReply = await attempt(deps, stats.steps.clean, index, "clean", async (prev) => {
       const out = await ask("clean", cleanPrompt(scenario, slot, setup, draft) + retryNote(prev), ReplyOut);
       const reply = out.reply.trim();
-      return { value: reply, problems: reply.length === 0 ? ["the reply is empty"] : [] };
+      return { value: reply, problems: reply.length === 0 ? ["the reply is empty"] : cutoffProblems(draft.context, reply) };
     });
     clean = cleanReply;
 
@@ -394,7 +399,11 @@ export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: nu
       const reply = out.reply.trim();
       const editNote = out.editNote.trim();
       if (out.noHook) return { value: { noHook: true, reply, editNote }, problems: [] };
-      const problems = plantProblems(slot.criterion!, cleanReply, reply, slot.difficulty, slot.type);
+      const problems = [
+        ...plantProblems(slot.criterion!, cleanReply, reply, slot.difficulty, slot.type),
+        // A plant may break the cutoff rule only when that is its defect.
+        ...(slot.type === CUTOFF_DEFECT ? [] : cutoffProblems(draft.context, reply)),
+      ];
       if (problems.length > 0) rejectedPlants.push({ reply, editNote, problems, ...diffStats(cleanReply, reply) });
       return { value: { noHook: false, reply, editNote }, problems };
     });
