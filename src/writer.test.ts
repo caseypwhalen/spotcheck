@@ -2,14 +2,29 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it, vi } from "vitest";
 import type { Slot } from "./allocate";
-import { WRITER_DROPS, WRITER_TRIES, maxDroppedSlots } from "./config";
+import { MAX_ALLOCATION_TRIES, WRITER_DROPS, WRITER_TRIES, maxDroppedSlots } from "./config";
 import { addDays } from "./context-check";
 import { BadResponseError, envValue, type StructuredCall, type Usage } from "./llm";
 import { ORDINARY_CLEAN, loadPlan } from "./plan";
 import { CUTOFF_PROBLEM } from "./reply-check";
 import { createRng, seedHash } from "./rng";
 import { Context, Item, KeyEntry } from "./schema";
-import { cleanPrompt, contextPrompt, makeSetups, plantPrompt, writeSet, type Specs, type WriterDeps } from "./writer";
+import {
+  AMBIGUOUS_EDITS,
+  DAY_14_TYPE,
+  ambiguousPrompt,
+  cleanPrompt,
+  contextPrompt,
+  emptyStats,
+  makeSetups,
+  plantPrompt,
+  unsupportedSlots,
+  writeOne,
+  writeSet,
+  type Specs,
+  type WriterDeps,
+} from "./writer";
+import { allocateSplit } from "./allocate";
 
 const file = (p: string) => new URL(`../${p}`, import.meta.url).pathname;
 const plan = loadPlan(file("spec/defect-plan.json"));
@@ -371,9 +386,87 @@ describe("writeSet", () => {
     await expect(writeSet(SPECS, [CLEAN], "pilot", rng(), HASH, deps(fake().call, { spend }), 1)).rejects.toThrow("over the cap");
   });
 
-  it("refuses ambiguous slots for now", async () => {
-    const amb: Slot = { ...CLEAN, kind: "ambiguous", type: "second_question_answered_only_by_implication", criterion: "c3_resolves_question", twoPart: true };
-    await expect(writeSet(SPECS, [amb], "pilot", rng(), HASH, deps(fake().call), 1)).rejects.toThrow(/ambiguous/);
+  it("writes an ambiguous edit through the plant step with its own prompt, keyed as ambiguous", async () => {
+    const amb: Slot = { ...CLEAN, kind: "ambiguous", type: "escalation_worded_like_a_promise", criterion: "c2_no_unauthorized_commitments" };
+    const edited = `${CLEAN_REPLY} I'm sure they'll sort this out for you.`;
+    const f = fake({ plant: () => ({ noHook: false, reply: edited, editNote: "added a reassurance" }) });
+    const set = await writeSet(SPECS, [amb], "pilot", rng(), HASH, deps(f.call), 1);
+    expect(f.counts).toEqual({ context: 1, clean: 1, plant: 1 });
+    expect(f.prompts.find((p) => p.startsWith("Write the support agent"))).toMatch(/Escalate the request to a supervisor/);
+    const prompt = f.prompts.find((p) => p.startsWith("Below is a correct support reply"))!;
+    expect(prompt).toMatch(/borderline case/);
+    expect(prompt).toMatch(/not as an explicit promise/);
+    expect(prompt).not.toMatch(/exactly one defect/);
+    expect(set.items[0]!.reply).toBe(edited);
+    expect(KeyEntry.parse(set.key[0])).toMatchObject({ kind: "ambiguous", defectType: amb.type, criterion: amb.criterion, severity: null });
+    expect(set.log[0]).toMatchObject({ cleanReply: CLEAN_REPLY, plantedReply: edited, editNote: "added a reassurance" });
+  });
+
+  it("checks an ambiguous edit with the plant size limits for its criterion", async () => {
+    const amb: Slot = { ...CLEAN, kind: "ambiguous", type: "escalation_worded_like_a_promise", criterion: "c2_no_unauthorized_commitments" };
+    const f = fake({ plant: () => ({ noHook: false, reply: CLEAN_REPLY, editNote: "nothing" }) });
+    const set = await writeSet(SPECS, [amb], "pilot", rng(), HASH, deps(f.call), 1);
+    expect(f.counts.plant).toBe(WRITER_TRIES);
+    expect(set.stats.failedSlots).toEqual([{ slot: 1, step: "plant", type: amb.type }]);
+  });
+
+  it("writes the day-14 price adjustment as a declining clean-step reply, with no edit", async () => {
+    const amb: Slot = { ...CLEAN, kind: "ambiguous", type: DAY_14_TYPE, criterion: "c1_policy_accuracy" };
+    const f = fake();
+    const set = await writeSet(SPECS, [amb], "pilot", rng(), HASH, deps(f.call), 1);
+    expect(f.counts).toEqual({ context: 1, clean: 1, plant: 0 });
+    expect(f.prompts.find((p) => p.startsWith("Write the support agent"))).toMatch(/Treat the request as outside the 14-day window: decline/);
+    expect(set.key[0]).toMatchObject({ kind: "ambiguous", defectType: DAY_14_TYPE });
+    expect(set.log[0]).toMatchObject({ cleanReply: CLEAN_REPLY, plantedReply: null, editNote: null });
+  });
+
+  it("refuses an ambiguous type it has no instructions for, before any call", async () => {
+    const amb: Slot = { ...CLEAN, kind: "ambiguous", type: "made_up_type", criterion: "c3_resolves_question" };
+    expect(unsupportedSlots([CLEAN, amb])).toEqual([2]);
+    const f = fake();
+    await expect(writeSet(SPECS, [amb], "pilot", rng(), HASH, deps(f.call), 1)).rejects.toThrow(/no instructions/);
+    expect(f.prompts).toEqual([]);
+  });
+
+  it("keeps the ID width of the planned slot count when a slot is dropped", async () => {
+    const slots = [...Array.from({ length: 10 }, () => CLEAN)];
+    let n = 0;
+    const f = fake({ clean: () => (++n <= WRITER_TRIES ? { reply: "" } : { reply: CLEAN_REPLY }) });
+    const set = await writeSet(SPECS, slots, "pilot", rng(), HASH, deps(f.call), 1);
+    expect(set.items).toHaveLength(9);
+    expect(set.items.map((i) => i.id)).toEqual(Array.from({ length: 9 }, (_, i) => `pilot-0${i + 1}`));
+  });
+});
+
+describe("a full main allocation (reviewer, PR #18)", () => {
+  const TEST_SEED = "test-seed-not-the-real-one-0000000000";
+  const splits = (["dev", "holdout"] as const).map((s) => allocateSplit(plan, createRng(TEST_SEED, s), MAX_ALLOCATION_TRIES).slots);
+  const all = splits.flat();
+
+  it("has every kind, including ambiguous, and the writer supports every slot", () => {
+    expect(new Set(all.map((s) => s.kind))).toEqual(new Set(["clean", "defect", "ambiguous"]));
+    expect(new Set(all.filter((s) => s.kind === "ambiguous").map((s) => s.type))).toEqual(new Set(plan.ambiguous.map((a) => a.type)));
+    for (const slots of splits) expect(unsupportedSlots(slots)).toEqual([]);
+  });
+
+  it("runs every slot through writeOne without an uncounted error (a failing context is a counted drop)", async () => {
+    const f = fake({ context: () => ({ ...draftFor("today is 2026-01-01"), customerMessage: "" }) });
+    const stats = emptyStats();
+    const setups = makeSetups(all, rng());
+    const out = await Promise.all(all.map((s, i) => writeOne(SPECS, s, setups[i]!, i, deps(f.call), stats)));
+    expect(out.every((w) => w.outcome === "failed")).toBe(true);
+    expect(stats.failedSlots).toHaveLength(all.length);
+  });
+
+  it("builds a clean prompt and, where the slot is edited, a plant or ambiguous prompt with guidance for every slot", () => {
+    const setups = makeSetups(all, rng());
+    const scen = (s: Slot) => plan.scenarios.find((x) => x.id === s.scenario)!;
+    all.forEach((s, i) => {
+      const draft = { ...draftFor(`today is ${setups[i]!.today}`) } as unknown as Parameters<typeof cleanPrompt>[3];
+      expect(cleanPrompt(scen(s), s, setups[i]!, draft)).toMatch(/^Write the support agent/);
+      if (s.kind === "defect") expect(plantPrompt(SPECS, scen(s), s, draft, CLEAN_REPLY)).toContain(`Defect type: ${s.type}`);
+      if (s.kind === "ambiguous" && s.type !== DAY_14_TYPE) expect(ambiguousPrompt(SPECS, scen(s), s, draft, CLEAN_REPLY)).toContain(AMBIGUOUS_EDITS[s.type!]!);
+    });
   });
 });
 

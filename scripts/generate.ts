@@ -41,7 +41,7 @@ import {
 import { anthropicCall, assertModelReady, costUsd, envValue, type Usage } from "../src/llm";
 import { loadPlan, type Plan } from "../src/plan";
 import { SEED_VAR, createRng, parseSeed, seedHash } from "../src/rng";
-import { STEPS, contextPrompt, makeSetups, systemPrompt, writeSet, type Rubric, type Specs, type WriterStats, type WrittenSet } from "../src/writer";
+import { STEPS, contextPrompt, makeSetups, systemPrompt, unsupportedSlots, writeSet, type Rubric, type Specs, type WriterStats, type WrittenSet } from "../src/writer";
 import { MAIN_SPLITS, mainRecords, mainSummary, type MainSplit } from "../src/main-set";
 import { messageNotes, requirements } from "../src/context-check";
 
@@ -92,6 +92,9 @@ async function main(argv: string[]): Promise<void> {
       // allocateSplit only returns allocations that pass the scenario rules; this is the independent check.
       const ok = checkMatchesPlan(plan, slots, mainExpectation(plan)).length === 0;
       if (!ok) throw new Error(`${split}: fail (allocation does not match the plan)`);
+      // Before any paid call (reviewer, PR #18). A count only: slot numbers would point into the allocation.
+      const unsupported = unsupportedSlots(slots).length;
+      if (unsupported > 0) throw new Error(`${split}: fail (${unsupported} slots of a kind the writer has no instructions for)`);
       console.log(`${split}: pass (${tries} tries)`);
       slotsBySplit[split] = slots;
     }
@@ -106,6 +109,8 @@ async function main(argv: string[]): Promise<void> {
   const slots = allocatePilot(plan, PILOT_PLAN, createRng(seed, "pilot"));
   const ok = checkMatchesPlan(plan, slots, pilotExpectation(plan, PILOT_PLAN)).length === 0;
   if (!ok) throw new Error("pilot: fail (allocation does not match the plan)");
+  const unsupported = unsupportedSlots(slots);
+  if (unsupported.length > 0) throw new Error(`pilot: fail (slots ${unsupported.join(", ")} are of a kind the writer has no instructions for)`);
   const hash = seedHash(seed);
   console.log(`pilot: pass (plan ${plan.version}, seed ${hash})`);
   printPilot(slots);
@@ -219,9 +224,6 @@ async function writeMain(plan: Plan, slotsBySplit: Record<MainSplit, Slot[]>, se
 
   const records = mainRecords(sets);
   const jsonl = (xs: unknown[]) => xs.map((x) => JSON.stringify(x)).join("\n") + "\n";
-  mkdirSync(path(PATHS.keyDir), { recursive: true });
-  writeFileSync(path(PATHS.key), jsonl(records.key), { flag: "wx" });
-  writeFileSync(path(PATHS.writerLog), jsonl(records.log), { flag: "wx" });
   const meta = {
     splits: MAIN_SPLITS,
     model: MODELS.writer.id,
@@ -237,9 +239,21 @@ async function writeMain(plan: Plan, slotsBySplit: Record<MainSplit, Slot[]>, se
     costUsd: Number(spent().toFixed(4)),
     createdAt: new Date().toISOString(),
   };
-  writeFileSync(path(PATHS.writerMeta), JSON.stringify(meta, null, 2) + "\n", { flag: "wx" });
   // Items last: their existence is what marks the main set as written.
-  writeFileSync(path(PATHS.items), jsonl(records.items), { flag: "wx" });
+  const files: [string, string][] = [
+    [PATHS.key, jsonl(records.key)],
+    [PATHS.writerLog, jsonl(records.log)],
+    [PATHS.writerMeta, JSON.stringify(meta, null, 2) + "\n"],
+    [PATHS.items, jsonl(records.items)],
+  ];
+  try {
+    mkdirSync(path(PATHS.keyDir), { recursive: true });
+    for (const [p, text] of files) writeFileSync(path(p), text, { flag: "wx" });
+  } catch (e) {
+    // A partial write blocks every rerun (the existence guard), so say what to remove (reviewer, PR #18).
+    const left = MAIN_FILES.filter((p) => existsSync(path(p)));
+    throw new Error(`writing failed (${(e as Error).message}); spent $${spent().toFixed(2)}. Remove ${left.join(", ") || "nothing"} before rerunning.`);
+  }
 
   const planned = Object.fromEntries(MAIN_SPLITS.map((s) => [s, slotsBySplit[s].length])) as Record<MainSplit, number>;
   for (const line of mainSummary(sets, planned)) console.log(line);

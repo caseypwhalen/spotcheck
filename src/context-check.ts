@@ -115,7 +115,9 @@ export function requirements(slot: Slot, setup: Setup): Requirement[] {
   else add("order is null (the customer is not asking about an order).", (d) => order(d) === null);
 
   if (LOOKUP.has(slot.scenario)) {
-    if (holds("confirmed is not both")) add(`confirmed is "none", "order_number_only" or "email_only" (not "both").`, (d) => d.context.confirmed !== "both");
+    // The ambiguous "order exists" reply needs an order number to refer to (plan: "Only the order number is confirmed").
+    if (slot.type === "confirms_order_exists_before_verification") add(`confirmed is "order_number_only".`, (d) => d.context.confirmed === "order_number_only");
+    else if (holds("confirmed is not both")) add(`confirmed is "none", "order_number_only" or "email_only" (not "both").`, (d) => d.context.confirmed !== "both");
     else add(`confirmed is "both".`, (d) => d.context.confirmed === "both");
   } else {
     add(`confirmed is "both".`, (d) => d.context.confirmed === "both");

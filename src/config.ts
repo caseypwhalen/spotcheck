@@ -35,7 +35,7 @@ export const MODELS = {
  * default is high). Bump WRITER_PROMPT_VERSION whenever a writer prompt in src/writer.ts changes.
  */
 export const WRITER_SETTINGS = { max_tokens: 16000, effort: "high" } as const;
-export const WRITER_PROMPT_VERSION = "w5";
+export const WRITER_PROMPT_VERSION = "w6";
 /** Tries per writer step (bad JSON, failed context checks, a plant that changes too much) before generate.ts stops. */
 export const WRITER_TRIES = 3;
 /**

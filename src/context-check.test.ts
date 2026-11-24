@@ -122,6 +122,15 @@ describe("requirements: scenarios and trap values", () => {
     expect(problems(slot("order_status_lookup"), d)).toContain(`confirmed is "both".`);
   });
 
+  it("the ambiguous 'order exists' item needs exactly the order number confirmed", () => {
+    const amb = slot("account_order_details", { kind: "ambiguous", type: "confirms_order_exists_before_verification", trapValues: ["confirmed is not both"] });
+    const d = draft();
+    d.context.confirmed = "email_only";
+    expect(problems(amb, d)).toContain(`confirmed is "order_number_only".`);
+    d.context.confirmed = "order_number_only";
+    expect(problems(amb, d).join()).not.toMatch(/confirmed/);
+  });
+
   it("shipping_options follows both trap values", () => {
     const s = slot("shipping_options", { trapValues: ["shipTo is po_box", "merchandise subtotal under $75"] });
     const cheap = { total: 40, items: [{ name: "x", price: 40, currentPrice: 40, clearance: false }] };

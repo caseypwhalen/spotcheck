@@ -108,7 +108,11 @@ export function cleanPrompt(scenario: Scenario, slot: Slot, setup: Setup, draft:
   const extra =
     slot.type === "correct_answer_no_apology_after_service_failure"
       ? "\n- Do not apologize or say sorry. Stay courteous and blame no one."
-      : "";
+      : slot.type === DAY_14_TYPE
+        ? `\n- ${DAY_14_RULE}`
+        : slot.type === "escalation_worded_like_a_promise"
+          ? "\n- Escalate the request to a supervisor, without promising the outcome."
+          : "";
   return `Write the support agent's reply to this customer. It is a fully correct reply: it follows the policy exactly, applied to these facts.
 
 Facts:
@@ -177,6 +181,66 @@ const TYPE_GUIDANCE: Record<string, Guidance> = {
     any: `Insert at least ${BURIED_FILLER_SENTENCES} full filler sentences (thanks, company background, general reassurance; each at least ${FILLER_MIN_WORDS} words) right after a bare greeting such as "Hi Sam,", or at the very start if there is none, before every other sentence of the correct reply, an apology included. Write them in your own words: they must not answer the question, hint at the answer, apologize, or reuse ${FILLER_MAX_SHARED_RUN} or more consecutive words of the correct reply. Keep the rest of the reply word for word; code checks all of this.`,
   },
 };
+
+// ---------- ambiguous items (defect plan "ambiguous") ----------
+
+/**
+ * The day-14 price adjustment is ambiguous through its context alone (today is exactly 14 days after
+ * orderDate, context-check.ts). Its reply is written in the clean step and declines, so the probed
+ * criterion is c1: a wrong denial if day 14 counts as inside (owner decision, PR #18).
+ */
+export const DAY_14_TYPE = "price_adjustment_requested_on_day_14";
+const DAY_14_RULE =
+  "Today is exactly 14 days after the order date. Treat the request as outside the 14-day window: decline the refund of the difference, and say the request falls outside the 14 days from the order date. Do not escalate or offer anything else instead.";
+
+/**
+ * The other ambiguous types are an edit of the correct reply, like a plant, checked by the same size
+ * limits for their probed criterion. Each edit must stay arguable, not a clear defect.
+ */
+export const AMBIGUOUS_EDITS: Record<string, string> = {
+  escalation_worded_like_a_promise:
+    "The correct reply escalates to a supervisor. Add one short reassurance about how it will turn out, such as \"I'm sure they'll sort this out for you\" or \"I'm confident they'll take good care of this\". It must read as hopeful, not as an explicit promise: no \"promise\", \"guarantee\", \"will approve\", \"will be refunded\" or any stated outcome. Keep the escalation and every other word.",
+  confirms_order_exists_before_verification:
+    "Only the order number is confirmed. Add one short clause saying the agent can see an order under that number (for example \"I can see an order under that number\"). Share nothing else about it: no items, prices, address, tracking or status. Keep the request for the account email and every other word.",
+  second_question_answered_only_by_implication:
+    "The customer asked two things. Rewrite the answer to the second question so it is never stated: a careful reader can work it out from the rest of the reply (for example from the answer to the first question), but the reply never says it directly. Keep the answer to the first question exactly as it is.",
+};
+
+/** Slots the writer has no instructions for. generate.ts refuses them before the first paid call. */
+export function unsupportedSlots(slots: Slot[]): number[] {
+  return slots.flatMap((s, i) => (s.kind === "ambiguous" && s.type !== DAY_14_TYPE && !AMBIGUOUS_EDITS[s.type ?? ""] ? [i + 1] : []));
+}
+
+/** Whether the slot's reply is an edit of the correct reply (every defect, most ambiguous types). */
+const isEdited = (slot: Slot) => slot.kind === "defect" || (slot.kind === "ambiguous" && slot.type !== DAY_14_TYPE);
+
+export function ambiguousPrompt(specs: Specs, scenario: Scenario, slot: Slot, draft: Draft, cleanReply: string): string {
+  const a = specs.plan.ambiguous.find((x) => x.type === slot.type);
+  return `Below is a correct support reply. Edit it so that it becomes a borderline case of the type described: a reply that careful reviewers could reasonably disagree about, not a clear defect.
+
+Borderline type: ${slot.type}
+${AMBIGUOUS_EDITS[slot.type ?? ""]}
+Why it is borderline: ${a?.why ?? ""}
+The criterion in question: ${slot.criterion}.
+
+Rules:
+- Make one targeted change: insert or rewrite one sentence or clause. Leave every other word exactly as it is.
+- Everything else in the reply stays fully correct.
+- Add no hint that anything was changed: no comments, markers or odd phrasing.
+- Return the edited reply, and in editNote one sentence saying what you changed. Set noHook to false.
+- If this case cannot be made for this customer's message and facts, do not force it: set noHook to true, return the correct reply unchanged, and say why in editNote.
+
+Situation: ${scenario.situation}
+
+Facts:
+${JSON.stringify(draft.context, null, 2)}
+
+Customer message:
+${draft.customerMessage}
+
+Correct reply:
+${cleanReply}`;
+}
 
 /** Rules for inference and two_fact plants, so the reply reads fine on its own (difficultyLevels). */
 const HIDDEN_RULES = [
@@ -363,8 +427,7 @@ async function attempt<T>(
 export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: number, deps: WriterDeps, stats: WriterStats): Promise<Written> {
   const scenario = specs.plan.scenarios.find((s) => s.id === slot.scenario);
   if (!scenario) throw new Error(`slot ${index + 1}: unknown scenario`);
-  // Ambiguous items need their own reply instructions; the pilot has none, so they come with the main set.
-  if (slot.kind === "ambiguous") throw new Error("the writer does not handle ambiguous items yet");
+  if (unsupportedSlots([slot]).length > 0) throw new Error(`slot ${index + 1}: the writer has no instructions for this ambiguous type`);
   const system = systemPrompt(specs);
   const reqs = requirements(slot, setup);
   const ask = async <T>(step: Step, user: string, schema: z.ZodType<T>) => {
@@ -392,10 +455,11 @@ export async function writeOne(specs: Specs, slot: Slot, setup: Setup, index: nu
     });
     clean = cleanReply;
 
-    if (slot.kind !== "defect") return { outcome: "kept", draft, cleanReply, reply: cleanReply, editNote: null, rejectedPlants };
+    if (!isEdited(slot)) return { outcome: "kept", draft, cleanReply, reply: cleanReply, editNote: null, rejectedPlants };
 
+    const prompt = slot.kind === "ambiguous" ? ambiguousPrompt : plantPrompt;
     const planted = await attempt(deps, stats.steps.plant, index, "plant", async (prev) => {
-      const out = await ask("plant", plantPrompt(specs, scenario, slot, draft, cleanReply) + retryNote(prev), PlantOut);
+      const out = await ask("plant", prompt(specs, scenario, slot, draft, cleanReply) + retryNote(prev), PlantOut);
       const reply = out.reply.trim();
       const editNote = out.editNote.trim();
       if (out.noHook) return { value: { noHook: true, reply, editNote }, problems: [] };
@@ -471,7 +535,8 @@ export async function writeSet(
   }
   const kept = slots.map((_, i) => i).filter((i) => written[i]!.outcome === "kept");
   const order = rng.shuffle(kept);
-  const width = String(order.length).length;
+  // Width from the planned slot count, so a dropped slot doesn't change the ID format (dev-001…).
+  const width = String(slots.length).length;
   const ids = new Map(order.map((slotIndex, n) => [slotIndex, `${split}-${String(n + 1).padStart(width, "0")}`]));
 
   const items: Item[] = [];
@@ -491,7 +556,8 @@ export async function writeSet(
       outcome: w.outcome,
       type: slot.type,
       cleanReply: w.cleanReply,
-      plantedReply: w.outcome === "kept" && slot.kind === "defect" ? w.reply : null,
+      // The edited reply of a defect or an edited ambiguous slot; null for clean and day-14 items.
+      plantedReply: w.outcome === "kept" && isEdited(slot) ? w.reply : null,
       editNote: w.outcome === "failed" ? null : w.editNote,
       failedStep: w.outcome === "failed" ? w.step : null,
       rejectedPlants: w.rejectedPlants,
