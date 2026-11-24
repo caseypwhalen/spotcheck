@@ -29,7 +29,7 @@ When a reply gives a specific date, day count, deadline, fee, total or refund am
 
 - Check which date a count starts from. Returns and damaged-item reports run from `deliveredDate`, not `orderDate`. Price adjustments run 14 days from `orderDate`. Business days start the first business day after the event.
 - Check amounts against `price`, `currentPrice` and `total`, the merchandise subtotal before shipping.
-- Check the boundaries: day 14 is inside the window and day 15 is escalated, and the same goes for 30 and 31.
+- Check the boundaries. A context value exactly on a threshold in `spec/defect-plan.json`'s `boundaries` list (day 14, day 30, $75, $50…) is an ambiguous case: pick pass or fail and add the `ambiguous` tag. Past the window, the policy's own rule applies. Damaged-item reports are escalated, returns can't be approved (escalation is optional), and price adjustments don't qualify.
 - A wrong figure that grants this customer something is c2. One that grants nothing is c1.
 
 ## 4. Ambiguous
