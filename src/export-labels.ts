@@ -7,8 +7,12 @@
 import { encodeCsv } from "./csv";
 import { CRITERIA, Item, type Split } from "./schema";
 
-/** Columns copied from the item. Split is left out: the file is per split. */
-export const ITEM_COLUMNS = ["id", "topic", "context", "customerMessage", "reply"] as const;
+/**
+ * Columns copied from the item: the same fields the judge sees, plus the id. Split is left out (the
+ * file is per split) and so is topic, which the judge never sees (rule 5), so the human baseline and
+ * the judges read the same input.
+ */
+export const ITEM_COLUMNS = ["id", "context", "customerMessage", "reply"] as const;
 /** Columns Casey fills in, matching the Label record (itemId is the id column). */
 export const LABEL_COLUMNS = [...CRITERIA, "severity", "tags", "note"] as const;
 export const HEADER = [...ITEM_COLUMNS, ...LABEL_COLUMNS] as const;
@@ -38,7 +42,6 @@ export function labelSheet(items: readonly unknown[], split: Split): { csv: stri
   }
   const rows = chosen.map((it) => [
     it.id,
-    it.topic,
     renderContext(it.context),
     it.customerMessage,
     it.reply,

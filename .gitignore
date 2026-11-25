@@ -8,6 +8,8 @@ data/key/
 data/pilot/
 # Judge runs on the throwaway pilot items.
 runs/pilot-*
+# The working labeling sheet: only the frozen labels/<split>.jsonl is committed.
+labels/*-to-label.csv
 
 # Tooling
 node_modules/

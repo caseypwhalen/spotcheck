@@ -34,13 +34,18 @@ const rowsOf = (csv: string) => {
 describe("labelSheet", () => {
   it("has the item columns, then one column per rubric criterion, severity, tags and note", () => {
     const { header } = rowsOf(labelSheet([item("dev-001")], "dev").csv);
-    expect(header).toEqual(["id", "topic", "context", "customerMessage", "reply", ...CRITERIA, "severity", "tags", "note"]);
+    expect(header).toEqual(["id", "context", "customerMessage", "reply", ...CRITERIA, "severity", "tags", "note"]);
   });
 
   it("carries no key-only field (rule 3)", () => {
     const keyOnly = Object.keys(KeyEntry.shape).filter((k) => k !== "itemId" && k !== "severity");
     expect(keyOnly.length).toBeGreaterThan(5);
     for (const k of [...keyOnly, "split"]) expect(HEADER).not.toContain(k);
+  });
+
+  it("leaves out topic, which the judge never sees (rule 5)", () => {
+    expect(HEADER).not.toContain("topic");
+    expect(judgeUserPrompt(item("dev-001"))).not.toContain(item("dev-001").topic);
   });
 
   it("leaves every label cell empty, severity included", () => {
@@ -53,7 +58,6 @@ describe("labelSheet", () => {
     const { rows } = rowsOf(labelSheet([it0], "dev").csv);
     expect(rows[0]).toMatchObject({
       id: it0.id,
-      topic: it0.topic,
       context: renderContext(it0.context),
       customerMessage: it0.customerMessage,
       reply: it0.reply,
