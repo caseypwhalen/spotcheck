@@ -124,6 +124,15 @@ describe("importLabels", () => {
     ]);
   });
 
+  it("trims surrounding whitespace in c1-c5 cells", () => {
+    const labels = importLabels(sheet({ "dev-001": { c4_account_safety: " fail " } }), ITEMS, "dev");
+    expect(labels[0]).toMatchObject({ results: { c4_account_safety: "fail" }, severity: "critical" });
+  });
+
+  it("skips a blank line some editors append at the end", () => {
+    expect(importLabels(sheet() + "\r\n", ITEMS, "dev")).toHaveLength(2);
+  });
+
   it("rejects unknown tags", () => {
     expect(problemsOf(sheet({ "dev-001": { tags: "ambigous" } }))[0]).toMatch(/column tags: 1 unknown tag/);
   });
