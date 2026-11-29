@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { Adjudication, CRITERIA, CRITICAL_CRITERIA, Item, Judgment, KeyEntry, Label, Run, SCENARIOS, Split, Topic } from "./schema";
+import { Adjudication, CRITERIA, CRITICAL_CRITERIA, Item, Judgment, KeyEntry, Label, LabelChange, Run, SCENARIOS, Split, Topic } from "./schema";
 
 const rubric = JSON.parse(readFileSync(new URL("../spec/rubric.json", import.meta.url), "utf8"));
 const plan = JSON.parse(readFileSync(new URL("../spec/defect-plan.json", import.meta.url), "utf8"));
@@ -153,6 +153,41 @@ describe("Label and Adjudication", () => {
     const adj = { itemId: "item-001", outcome: "labeler_missed", finalResults: failC2, finalSeverity: null, note: "" };
     expect(Adjudication.safeParse(adj).success).toBe(false);
     expect(Adjudication.safeParse({ ...adj, finalSeverity: "critical" }).success).toBe(true);
+  });
+});
+
+describe("LabelChange", () => {
+  const change = {
+    itemId: "dev-001",
+    results: failC2,
+    severity: "critical",
+    reason: "missed the window on first read",
+    afterJudgeOutput: false,
+    createdAt: "2026-11-29T12:00:00Z",
+  };
+
+  it("accepts a valid change", () => {
+    expect(LabelChange.safeParse(change).success).toBe(true);
+    expect(LabelChange.safeParse({ ...change, results: allPass, severity: null, afterJudgeOutput: true }).success).toBe(true);
+  });
+
+  it("applies the severity rule", () => {
+    expect(LabelChange.safeParse({ ...change, severity: null }).success).toBe(false);
+    expect(LabelChange.safeParse({ ...change, results: allPass }).success).toBe(false);
+  });
+
+  it("requires a non-blank reason, a boolean afterJudgeOutput and a datetime", () => {
+    expect(LabelChange.safeParse({ ...change, reason: "  " }).success).toBe(false);
+    const { afterJudgeOutput: _, ...noFlag } = change;
+    expect(LabelChange.safeParse(noFlag).success).toBe(false);
+    expect(LabelChange.safeParse({ ...change, afterJudgeOutput: "false" }).success).toBe(false);
+    expect(LabelChange.safeParse({ ...change, createdAt: "2026-11-29" }).success).toBe(false);
+  });
+
+  it("rejects extra fields and missing criteria", () => {
+    expect(LabelChange.safeParse({ ...change, split: "dev" }).success).toBe(false);
+    const { c5_tone_clarity: _, ...four } = allPass;
+    expect(LabelChange.safeParse({ ...change, results: four, severity: null }).success).toBe(false);
   });
 });
 

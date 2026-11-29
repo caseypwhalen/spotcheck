@@ -212,6 +212,26 @@ export const Adjudication = z
   .superRefine((a, ctx) => checkSeverity(a.finalResults, a.finalSeverity, ctx, "finalSeverity"));
 export type Adjudication = z.infer<typeof Adjudication>;
 
+// ---------- LabelChange (one line per change in labels/changes.jsonl) ----------
+
+/**
+ * A label change made after the freeze. Once judging starts on a split, changes are disclosed in
+ * the report as known label errors and are not applied to the headline truth (rule 2).
+ */
+export const LabelChange = z
+  .strictObject({
+    itemId: z.string().min(1),
+    /** The corrected verdicts, all five criteria. */
+    results: Results,
+    severity: Severity.nullable(),
+    reason: z.string().trim().min(1),
+    /** True if Casey had seen judge output on this split when making the change. */
+    afterJudgeOutput: z.boolean(),
+    createdAt: z.iso.datetime(),
+  })
+  .superRefine((c, ctx) => checkSeverity(c.results, c.severity, ctx));
+export type LabelChange = z.infer<typeof LabelChange>;
+
 // ---------- Run (one line per runNumber in runs/<runId>.meta.jsonl) ----------
 
 export const RunNumber = z.union([z.literal(1), z.literal(2), z.literal(3)]);
