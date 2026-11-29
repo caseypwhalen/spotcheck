@@ -90,7 +90,7 @@ scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl, then freezes it 
 scripts/adjudicate.ts      frozen labels vs key -> data/key/<split>-disagreements.csv for Casey; rerun -> data/key/adjudication.jsonl
 scripts/judge.ts      run a judge model over a split, 3 runs, write runs/<runId>.jsonl and runs/<runId>.meta.jsonl
 scripts/score.ts      truth vs runs -> printed report + reports/<runId>.md + reports/<split>-summary.md
-data/items.jsonl      200 items, no defect info
+data/items.jsonl      196 items (dev 98, holdout 98), no defect info
 data/pilot/           pilot items and key (throwaway)
 data/key/key.jsonl    planted defects (the hidden key)
 labels/  runs/  reports/
