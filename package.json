@@ -10,6 +10,7 @@
   "scripts": {
     "generate": "tsx scripts/generate.ts",
     "export-labels": "tsx scripts/export-labels.ts",
+    "import-labels": "tsx scripts/import-labels.ts",
     "judge": "tsx scripts/judge.ts",
     "pilot-compare": "tsx scripts/pilot-compare.ts",
     "test": "vitest run",

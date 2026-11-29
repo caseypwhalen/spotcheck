@@ -46,7 +46,7 @@ function main(argv: string[]): void {
   mkdirSync(path(PATHS.labelsDir), { recursive: true });
   writeFileSync(path(sheet), csv, { flag: "wx" });
   console.log(`Wrote ${sheet} (${count} items).`);
-  console.log("Fill each c1-c5 with pass or fail; severity with critical, major or minor (blank only if all pass); tags separated by ';'.");
+  console.log("Fill each c1-c5 with pass or fail; leave severity blank (import derives it from the failed criteria); tags separated by ';' (only 'ambiguous').");
   console.log("Before labeling, read docs/labeling-notes.md.");
 }
 
