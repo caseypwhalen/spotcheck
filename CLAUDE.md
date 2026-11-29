@@ -8,29 +8,37 @@ Scope of the claim: synthetic replies, one planted defect each, one fictional po
 
 Owner: Casey Whalen. Solo project. Keep everything simple enough for one person to run.
 
-## Current phase: Weekend 1 — the experiment on dev, no UI
+## Current phase: v1 — one frozen evaluation on dev, no UI
 
-Goal: from an empty repo to a printed report for each judge on the 100 dev items. Weekend 1 ends at step 6, the dev report.
-Out of scope for now: the holdout phase (step 7) and any web UI, Next.js, IndexedDB, charts. UI work comes after the holdout phase.
+Scope was cut on 2026-11-29 so one person can finish it. `docs/finish-line.md` has the plan of record and the reasons for each cut.
 
-Order of work:
+Goal: one frozen evaluation of Judges A and B on the 98 dev items, scored against Casey's adjudicated labels, published as `reports/dev-summary.md` plus a short README write-up.
+
+- Rubric 2.2 and judge prompt `j1` are frozen **before** any judge runs on dev. No prompt tuning on dev. If `j1` has to be fixed after dev results are seen, the new prompt's dev numbers are exploratory only, and the `j1` result is still reported.
+- Holdout stays sealed: not labeled, judged or read. It is the reserve for a later replication.
+- The report also discloses: the benchmark target was written for holdout and is applied to an untuned dev run; `j1` was chosen on pilot data; the writer was made harder for the judges during the pilot (which makes plants harder to catch, not easier).
+- Out of scope for v1: holdout evaluation, Judge C, any web UI, Next.js, IndexedDB, charts, prompt tuning, regeneration.
+
+Done so far:
 1. Metrics module and tests.
-2. **Pilot.** Generate 20 throwaway items, run the judges, compare to the key. If every judge catches everything, make the inference defects harder before generating the real set. Pilot items never appear in results.
+2. **Pilot.** 20 throwaway items per round, judged and compared to the key; the inference defects were made harder before the real set. Pilot items never appear in results.
    - The pilot key lives only in `data/pilot/`, and may be printed and discussed in a session.
    - No pilot scenario is reused in the main set.
    - The report notes that Casey saw pilot defects before labeling.
-3. Freeze policy and defect plan, then generate the 200 items.
-4. Casey labels dev blind, then labels are frozen.
-5. Adjudicate key vs. label disagreements on dev.
-6. Run judges on dev, score, tune the judge prompt.
+3. Policy and defect plan frozen; main set generated (dev 98, holdout 98).
 
-## Next phase: holdout (after dev tuning, before any UI work)
+Remaining:
+4. Casey labels dev blind, then `import-labels` freezes `labels/dev.jsonl`.
+5. Adjudicate key vs. label disagreements on dev, before any dev judge run.
+6. Run Judges A and B on dev with the frozen `j1`, score, write the report and README.
 
-7. Freeze rubric and prompt. Casey labels holdout blind, adjudicates, then each judge gets its one holdout evaluation.
+## Phase 2 (not v1)
+
+Holdout labeling and one frozen holdout evaluation per judge (rule 7), Judge C, and the web UI.
 
 ## Benchmark target (fixed before the first judge run)
 
-A judge **meets the initial benchmark target** if, on the frozen holdout evaluation, both hold:
+A judge **meets the initial benchmark target** if, on the frozen evaluation, both hold. In v1 that is the untuned dev run; the target was written for holdout, and the report says so.
 
 - **Critical detection:** it fails the correct criterion on every adjudicated critical item (planned count: 16).
 - **False-alarm budget:** it fails any criterion on no more than 7 of the adjudicated clean items (planned count: 66). This is a workload assumption, not a statistical one: we accept roughly one in ten clean replies going to a human unnecessarily.
@@ -61,7 +69,7 @@ If code and spec disagree, the spec wins. Don't edit spec files without asking. 
 Models (keep in `src/config.ts`, verify IDs against current provider docs before the first run):
 - Writer: Sonnet tier — generates context, messages and replies, plants defects
 - Judge A: Haiku tier. Judge B: Opus tier.
-- Judge C: Moonshot AI Kimi K3.1 Pro (`kimi-k3.1-pro`), so the result isn't only "Anthropic models checking an Anthropic model". Called through Moonshot's OpenAI-compatible API at `https://api.moonshot.ai/v1`, key from `MOONSHOT_API_KEY` in `.env`. Add it after A and B work end to end. Set `reasoning_effort` explicitly and record it; the platform default is reported to be the most expensive setting.
+- Judge C: Moonshot AI Kimi K3.1 Pro (`kimi-k3.1-pro`), so the result isn't only "Anthropic models checking an Anthropic model". Called through Moonshot's OpenAI-compatible API at `https://api.moonshot.ai/v1`, key from `MOONSHOT_API_KEY` in `.env`. Deferred to Phase 2; `MODELS.judgeC` stays a placeholder in v1. Set `reasoning_effort` explicitly and record it; the platform default is reported to be the most expensive setting.
 
 Sampling settings are whatever is recorded in the Run record and never change between runs of the same `runId` family.
 
@@ -78,11 +86,11 @@ src/rng.ts            secret seed from .env, seeded random generator, seed hash
 src/allocate.ts       allocates types to scenarios, trap values and two-part messages; checks scenarioRules
 scripts/generate.ts   allocate -> context + messages -> clean replies -> plant defects -> shuffle -> split (--pilot for the 20-item pilot)
 scripts/export-labels.ts   --split dev|holdout -> labels/<split>-to-label.csv
-scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl, then freezes it
-scripts/adjudicate.ts      frozen labels vs key -> list of disagreements for Casey -> data/key/adjudication.jsonl
+scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl, then freezes it (severity derived from failed criteria)
+scripts/adjudicate.ts      frozen labels vs key -> data/key/<split>-disagreements.csv for Casey; rerun -> data/key/adjudication.jsonl
 scripts/judge.ts      run a judge model over a split, 3 runs, write runs/<runId>.jsonl and runs/<runId>.meta.jsonl
-scripts/score.ts      truth vs a run -> printed report + reports/<runId>.md
-data/items.jsonl      200 items, no defect info
+scripts/score.ts      truth vs runs -> printed report + reports/<runId>.md + reports/<split>-summary.md
+data/items.jsonl      196 items (dev 98, holdout 98), no defect info
 data/pilot/           pilot items and key (throwaway)
 data/key/key.jsonl    planted defects (the hidden key)
 labels/  runs/  reports/
@@ -101,8 +109,9 @@ labels/changes.jsonl  every label change after a freeze, with reason
   - `two_fact` (plan 2.4): the reply uses a true case fact to justify an action that would ordinarily be appropriate, and a second case fact makes a different policy rule apply and changes the correct action. Used for the refund and credit critical types. Single-fact controls: the refund type's `inference` plants (price drop past 14 days), and the password and order-details types (`stated`/`inference`). A judge may catch a two_fact plant from the decisive fact alone, so the report describes the result as "whether judges catch a plausible but misapplied rule", not as proof that judges combine two facts.
   - `scenario` is one of the scenario IDs in `spec/defect-plan.json`. `trapValues` are the scenario's trap values the item holds; they live only in the key, never on the item.
   - `seedHash` identifies the seed that produced the key without revealing it. The seed itself is `SPOTCHECK_SEED` in `.env`, set once by Casey and never printed.
-- **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail.
+- **Label**: `itemId, results: {criterionId: pass|fail}, severity (critical|major|minor|null), tags, note` — Casey can add the tag `ambiguous`, but still picks pass or fail. `import-labels` derives severity from the failed criteria (rubric `severityConvention`: c2/c4 critical, c1/c3 major, c5 minor); a filled-in severity must match, so the human baseline's level (c) equals its level (b).
 - **Adjudication**: `itemId, outcome (plant_did_not_land|labeler_missed|unplanned_defect_confirmed|additional_defect_found|label_error), finalResults, finalSeverity, note`
+- **LabelChange** (`labels/changes.jsonl`): `itemId, results, severity, reason, afterJudgeOutput, createdAt` — the corrected verdicts on all five criteria, a non-blank reason, and an ISO datetime.
 - **Run**: `runId, model, rubricVersion, promptVersion, runNumber, split, settings, inputTokens, outputTokens, costUsd, createdAt`
   - A `runId` is one judge configuration (model, rubricVersion, promptVersion, settings, split) and covers runs 1–3.
   - Run records go in `runs/<runId>.meta.jsonl`, one line per `runNumber`, so tokens and cost are recorded per call set.
@@ -117,13 +126,12 @@ Label and Judgment share the same shape so scoring is a simple join on `itemId`.
 **Truth** for scoring = Casey's frozen label, replaced by the adjudicated result where one exists. Judges are scored against truth. Casey's original blind labels are scored against the same truth to give the human baseline.
 
 Label changes after a freeze (`labels/changes.jsonl`):
-- **Dev:** changes are applied to truth, and the report lists each change with a count.
-- **Holdout:** truth is frozen once judging starts. Later changes are listed in the report as known label errors but are not applied to the headline.
+- **Dev and holdout alike:** truth is frozen once judging starts. Later changes are listed in the report as known label errors but are not applied to the headline.
 
 ## Rules that protect the experiment
 
 1. **Casey labels blind.** No script, log, or terminal output may reveal which items have planted defects. Only `generate.ts` writes `key.jsonl`. `adjudicate.ts` and `score.ts` may read it, and only for a split whose labels are frozen. Never print key contents in a session. The one exception is the throwaway pilot key in `data/pilot/` (see step 2).
-2. **Labels freeze before any judge runs on that split.** Adjudication happens after the freeze and before Casey sees judge output. Any later change goes in `labels/changes.jsonl` with a reason and an `afterJudgeOutput` field (true if Casey had seen judge output on that split when making the change).
+2. **Labels freeze before any judge runs on that split.** Adjudication happens after the freeze and before any judge runs on that split (`adjudicate.ts` refuses once a run exists). Any later change goes in `labels/changes.jsonl` with a reason and an `afterJudgeOutput` field (true if Casey had seen judge output on that split when making the change).
 3. **Items carry no defect info.** `data/items.jsonl` must look identical for clean and defective items: same fields, same context shape, IDs assigned after shuffling.
 4. **Defects are small edits.** For c1–c4, plant each defect by rewriting a clean reply with one targeted change and keep everything else the same. c5 defects reword the reply but keep every fact.
 5. **The judge sees only** the policy, the rubric, the item's context, the customer message, and the reply. Never labels, the key, split, topic, or other metadata.
