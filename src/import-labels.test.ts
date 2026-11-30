@@ -172,6 +172,20 @@ describe("importLabels", () => {
     expect(p).toHaveLength(2);
   });
 
+  it("rejects a sheet that is not valid UTF-8, naming lines but never the content", () => {
+    // Only the note's é is re-encoded as Latin-1 (a lone 0xE9 byte), which decodes to U+FFFD.
+    const good = sheet({ "dev-001": { note: "café SECRET" } });
+    const bytes = Buffer.from(good, "utf8");
+    const at = bytes.indexOf(Buffer.from("é", "utf8"));
+    const text = Buffer.concat([bytes.subarray(0, at), Buffer.from([0xe9]), bytes.subarray(at + 2)]).toString("utf8");
+    expect(importLabels(good, ITEMS, "dev")[0]!.note).toBe("café SECRET"); // the sheet is fine apart from that byte
+    expect(text).toContain("\uFFFD");
+    const p = problemsOf(text);
+    expect(p).toHaveLength(1);
+    expect(p[0]).toMatch(/not valid UTF-8 .*line\(s\) \d+.*Re-save it as CSV UTF-8/);
+    expect(p[0]).not.toContain("SECRET");
+  });
+
   it("rejects text that is not valid CSV", () => {
     expect(problemsOf('"id\r\n')[0]).toMatch(/not valid CSV/);
   });

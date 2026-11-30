@@ -48,6 +48,16 @@ export class ImportError extends Error {
  */
 export function importLabels(sheetText: string, items: readonly unknown[], split: Split): Label[] {
   const problems: string[] = [];
+  // U+FFFD is what invalid UTF-8 decodes to: the sheet was saved in another encoding (e.g. Excel's
+  // "CSV (Comma delimited)"), and typed non-ASCII text such as notes would be silently corrupted.
+  // Rejecting it also means every accepted sheet is valid UTF-8, so sha256(text) equals the file's hash.
+  if (sheetText.includes("\uFFFD")) {
+    const lines = sheetText.split(/\r\n|\n|\r/).flatMap((l, i) => (l.includes("\uFFFD") ? [i + 1] : []));
+    throw new ImportError([
+      `sheet is not valid UTF-8 (unreadable characters on line(s) ${lines.slice(0, 20).join(", ")}${lines.length > 20 ? ", …" : ""}). ` +
+        "Re-save it as CSV UTF-8 (comma delimited) and import again.",
+    ]);
+  }
   let rows: string[][];
   try {
     rows = parseCsv(sheetText);
