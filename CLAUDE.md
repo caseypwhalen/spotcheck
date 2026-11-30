@@ -86,7 +86,7 @@ src/rng.ts            secret seed from .env, seeded random generator, seed hash
 src/allocate.ts       allocates types to scenarios, trap values and two-part messages; checks scenarioRules
 scripts/generate.ts   allocate -> context + messages -> clean replies -> plant defects -> shuffle -> split (--pilot for the 20-item pilot)
 scripts/export-labels.ts   --split dev|holdout -> labels/<split>-to-label.csv
-scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl, then freezes it (severity derived from failed criteria)
+scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl + labels/<split>.freeze.json (sheet SHA-256); severity derived from failed criteria
 scripts/adjudicate.ts      frozen labels vs key -> data/key/<split>-disagreements.csv for Casey; rerun -> data/key/adjudication.jsonl
 scripts/judge.ts      run a judge model over a split, 3 runs, write runs/<runId>.jsonl and runs/<runId>.meta.jsonl
 scripts/score.ts      truth vs runs -> printed report + reports/<runId>.md + reports/<split>-summary.md
