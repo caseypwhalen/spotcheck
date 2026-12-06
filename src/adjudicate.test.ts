@@ -260,6 +260,13 @@ describe("readAdjudications", () => {
     ]);
   });
 
+  it("accepts key_hardPass re-saved as TRUE/FALSE by a spreadsheet app", () => {
+    const ds = DS();
+    const col = ADJ_HEADER.indexOf("key_hardPass");
+    const text = filled(ds, resolveAll(ds), (rows) => rows.map((r) => r.map((v, i) => (i === col ? v.toUpperCase() : v))));
+    expect(readAdjudications(text, ds)).toHaveLength(4);
+  });
+
   it("requires every disagreement exactly once and nothing else", () => {
     const ds = DS();
     const dropOne = filled(ds, resolveAll(ds), (r) => r.filter((x) => x[0] !== "dev-005"));

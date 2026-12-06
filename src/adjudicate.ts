@@ -156,6 +156,9 @@ export function disagreementSheet(ds: readonly Disagreement[]): string {
 }
 
 const lf = (s: string) => s.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+/** Spreadsheet apps re-save true/false as TRUE/FALSE, so key_hardPass is compared without case. */
+const sameFixed = (h: (typeof FIXED_COLUMNS)[number], got: string, want: string) =>
+  h === "key_hardPass" ? got.toLowerCase() === want.toLowerCase() : lf(got) === lf(want);
 
 /**
  * The filled-in sheet -> one Adjudication per disagreement, in id order. The fixed columns must
@@ -207,7 +210,7 @@ export function readAdjudications(sheetText: string, ds: readonly Disagreement[]
 
     const fixed = fixedCells(d);
     for (const h of FIXED_COLUMNS) {
-      if (lf(cell(h)) !== lf(fixed[h])) problems.push(`${at} (${id}), column ${h}: changed since the sheet was written`);
+      if (!sameFixed(h, cell(h), fixed[h])) problems.push(`${at} (${id}), column ${h}: changed since the sheet was written`);
     }
 
     const outcome = cell("outcome").trim();
