@@ -8,7 +8,7 @@
 // are frozen. Its errors name rows, columns and rules, never key values or item text.
 import { encodeCsv, parseCsv } from "./csv";
 import { renderContext } from "./export-labels";
-import { deriveSeverity, ImportError } from "./import-labels";
+import { deriveSeverity, ImportError, sha256 } from "./import-labels";
 import { Adjudication, CRITERIA, Item, KeyEntry, Label, type CriterionId, type Results, type Split } from "./schema";
 
 export const OUTCOMES = Adjudication.shape.outcome.options;
@@ -257,4 +257,20 @@ export function metaHasSplit(metaText: string, split: Split): boolean {
         return true;
       }
     });
+}
+
+/**
+ * The freeze record committed next to the labels (labels/<split>.adjudication.freeze.json): hashes
+ * and a count only, never outcomes or verdicts. Its commit, before any judge run on the split, is
+ * the git evidence that adjudication came first (rule 2); data/key/ itself is git-ignored.
+ * sheetSha256 is null when there were no disagreements and so no sheet.
+ */
+export function adjudicationFreezeRecord(split: Split, adjudicationText: string, sheetText: string | null, count: number, frozenAt: string) {
+  return {
+    split,
+    count,
+    adjudicationSha256: sha256(adjudicationText),
+    sheetSha256: sheetText === null ? null : sha256(sheetText),
+    frozenAt,
+  };
 }

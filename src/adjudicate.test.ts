@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import {
   ADJ_HEADER,
+  adjudicationFreezeRecord,
   disagreement,
   disagreementSheet,
   FILL_COLUMNS,
@@ -307,5 +309,27 @@ describe("metaHasSplit", () => {
 
   it("treats an unreadable line as a run, so a damaged file can't hide one", () => {
     expect(metaHasSplit("{not json", "dev")).toBe(true);
+  });
+});
+
+describe("adjudicationFreezeRecord", () => {
+  const hex = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+
+  it("records the count and the SHA-256 of the adjudication file and of the sheet", () => {
+    const adj = '{"itemId":"dev-002"}\n';
+    const sheet = "id,outcome\r\ndev-002,label_error\r\n";
+    expect(adjudicationFreezeRecord("dev", adj, sheet, 1, "2026-12-06T00:00:00.000Z")).toEqual({
+      split: "dev",
+      count: 1,
+      adjudicationSha256: hex(adj),
+      sheetSha256: hex(sheet),
+      frozenAt: "2026-12-06T00:00:00.000Z",
+    });
+  });
+
+  it("records a null sheet hash when there were no disagreements", () => {
+    const r = adjudicationFreezeRecord("dev", "", null, 0, "2026-12-06T00:00:00.000Z");
+    expect(r.sheetSha256).toBeNull();
+    expect(r.adjudicationSha256).toBe(hex(""));
   });
 });
