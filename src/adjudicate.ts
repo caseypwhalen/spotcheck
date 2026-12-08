@@ -166,8 +166,14 @@ const sameFixed = (h: (typeof FIXED_COLUMNS)[number], got: string, want: string)
  * fill cell is required except note. Throws ImportError listing every problem.
  */
 export function readAdjudications(sheetText: string, ds: readonly Disagreement[]): Adjudication[] {
-  if (sheetText.includes("�")) {
-    throw new ImportError(["sheet is not valid UTF-8. Re-save it as CSV UTF-8 (comma delimited) and run again."]);
+  // U+FFFD is what invalid UTF-8 decodes to (as in import-labels). Rejecting it also means every
+  // accepted sheet is valid UTF-8, so the freeze record's sha256(sheetText) equals the file's hash.
+  if (sheetText.includes("\uFFFD")) {
+    const lines = sheetText.split(/\r\n|\n|\r/).flatMap((l, i) => (l.includes("\uFFFD") ? [i + 1] : []));
+    throw new ImportError([
+      `sheet is not valid UTF-8 (unreadable characters on line(s) ${lines.slice(0, 20).join(", ")}${lines.length > 20 ? ", …" : ""}). ` +
+        "Re-save it as CSV UTF-8 (comma delimited) and run again.",
+    ]);
   }
   let rows: string[][];
   try {

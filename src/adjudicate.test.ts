@@ -290,7 +290,11 @@ describe("readAdjudications", () => {
     expect(problemsOf(() => readAdjudications(ok.replace("outcome", "Outcome"), ds))[0]).toMatch(/^header must be exactly/);
     const semicolons = ADJ_HEADER.join(";") + ok.slice(ok.indexOf("\r\n"));
     expect(problemsOf(() => readAdjudications(semicolons, ds))[0]).toMatch(/^header must be exactly/);
-    expect(problemsOf(() => readAdjudications(ok.replace("Thanks", "Thanks�"), ds))[0]).toMatch(/not valid UTF-8/);
+    const thanksLine = ok.slice(0, ok.indexOf("Thanks")).split(/\r\n|\n|\r/).length; // physical lines, as in a text editor
+    expect(thanksLine).toBeGreaterThan(1);
+    expect(problemsOf(() => readAdjudications(ok.replace("Thanks", "Thanks\uFFFD"), ds))[0]).toMatch(
+      new RegExp(`^sheet is not valid UTF-8 \\(unreadable characters on line\\(s\\) ${thanksLine}\\)`),
+    );
   });
 
   it("an empty disagreement list reads an empty sheet as no adjudications", () => {
