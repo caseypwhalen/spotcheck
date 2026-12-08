@@ -8,9 +8,9 @@
 // record per runNumber). Guards:
 //   - reads items only, never the key or labels' contents;
 //   - never overwrites a run (CLAUDE.md rule 8): refuses if either file for the runId exists;
-//   - dev needs labels/dev.jsonl, data/key/adjudication.jsonl and labels/dev.adjudication.freeze.json
-//     to exist first (rule 2: labels freeze and adjudication finishes before any judge runs; the
-//     committed freeze record is the git evidence of that order);
+//   - dev needs labels/dev.jsonl, labels/dev.freeze.json, data/key/adjudication.jsonl and
+//     labels/dev.adjudication.freeze.json to exist first (rule 2: labels freeze and adjudication
+//     finishes before any judge runs; the committed freeze records are the git evidence of that order);
 //   - holdout is refused until the rubric and judge prompt are frozen (rule 7);
 //   - prints counts, tokens and cost only, never verdicts or quotes, so judge output on dev is
 //     not seen before adjudication (rule 2). The verdicts are in the run file.
@@ -74,6 +74,9 @@ async function main(argv: string[]): Promise<void> {
   const args = parseArgs(argv);
   if (args.split === "dev" && !existsSync(path(`${PATHS.labelsDir}/dev.jsonl`))) {
     throw new Error(`${PATHS.labelsDir}/dev.jsonl not found. Dev labels must be frozen before any judge runs on dev (CLAUDE.md rule 2).`);
+  }
+  if (args.split === "dev" && !existsSync(path(`${PATHS.labelsDir}/dev.freeze.json`))) {
+    throw new Error(`${PATHS.labelsDir}/dev.freeze.json not found. Dev labels must be frozen before any judge runs on dev (CLAUDE.md rule 2).`);
   }
   if (args.split === "dev" && !existsSync(path(PATHS.adjudication))) {
     throw new Error(`${PATHS.adjudication} not found. Finish adjudication before any judge runs on dev (npm run adjudicate -- --split dev; CLAUDE.md rule 2).`);

@@ -8,7 +8,9 @@ import {
   FILL_COLUMNS,
   findDisagreements,
   metaHasSplit,
+  OUTCOME_RULES,
   OUTCOMES,
+  outcomeProblem,
   plantedResults,
   readAdjudications,
   type Disagreement,
@@ -97,8 +99,11 @@ function filled(ds: Disagreement[], fill: Record<string, Partial<Record<(typeof 
   return encodeCsv(header!, rows ? rows(out) : out);
 }
 const finalCells = (r: Results) => Object.fromEntries(CRITERIA.map((c) => [`final_${c}`, r[c]]));
+/** A consistent fill for every row: all five pass, as plant_did_not_land on defects and label_error otherwise. */
 const resolveAll = (ds: Disagreement[]) =>
-  Object.fromEntries(ds.map((d) => [d.item.id, { outcome: "label_error", ...finalCells(allPass) }]));
+  Object.fromEntries(
+    ds.map((d) => [d.item.id, { outcome: d.key.kind === "defect" ? "plant_did_not_land" : "label_error", ...finalCells(allPass) }]),
+  );
 
 const problemsOf = (fn: () => unknown) => {
   try {
@@ -202,6 +207,42 @@ describe("disagreementSheet", () => {
   });
 });
 
+describe("outcomeProblem", () => {
+  const C4 = CRITERIA[3];
+  type Case = [name: string, outcome: Adjudication["outcome"], key: KeyEntry, labelResults: Results, final: Results];
+  // Each rejected case breaks exactly one condition of its outcome's rule.
+  const accepted: Case[] = [
+    ["plant did not land", "plant_did_not_land", defect("x", C1), allPass, allPass],
+    ["labeler missed", "labeler_missed", defect("x", C1), allPass, failing(C1)],
+    ["unplanned defect on a clean item", "unplanned_defect_confirmed", key("x"), allPass, failing(C5)],
+    ["unplanned defect on an ambiguous item, off the probed criterion", "unplanned_defect_confirmed", ambiguous("x", C3), allPass, failing(C1)],
+    ["additional defect next to the plant", "additional_defect_found", defect("x", C1), failing(C1), failing(C1, C5)],
+    ["label error on an ambiguous item", "label_error", ambiguous("x", C3), failing(C1), allPass],
+    ["label error on a clean item, all pass", "label_error", key("x"), failing(C5), allPass],
+    ["label error on a defect item", "label_error", defect("x", C1), failing(C1, C4), failing(C1)],
+  ];
+  const rejected: Case[] = [
+    ["plant did not land: not a defect", "plant_did_not_land", ambiguous("x", C1), allPass, allPass],
+    ["plant did not land: planted criterion fails", "plant_did_not_land", defect("x", C1), allPass, failing(C1)],
+    ["labeler missed: not a defect", "labeler_missed", ambiguous("x", C1), allPass, failing(C1)],
+    ["labeler missed: label already failed the plant", "labeler_missed", defect("x", C1), failing(C1, C5), failing(C1)],
+    ["labeler missed: planted criterion passes in final", "labeler_missed", defect("x", C1), allPass, allPass],
+    ["unplanned defect: on a defect item", "unplanned_defect_confirmed", defect("x", C1), allPass, failing(C5)],
+    ["unplanned defect: only the probed criterion fails", "unplanned_defect_confirmed", ambiguous("x", C3), failing(C1), failing(C3)],
+    ["unplanned defect: nothing fails", "unplanned_defect_confirmed", key("x"), failing(C5), allPass],
+    ["additional defect: not a defect", "additional_defect_found", ambiguous("x", C3), allPass, failing(C1)],
+    ["additional defect: only the planted criterion fails", "additional_defect_found", defect("x", C1), failing(C1, C5), failing(C1)],
+    ["label error: final equals the label", "label_error", defect("x", C1), failing(C5), failing(C5)],
+    ["label error: clean item not all pass", "label_error", key("x"), failing(C1, C5), failing(C5)],
+  ];
+  it.each(accepted)("accepts %s", (_, outcome, k, l, final) => {
+    expect(outcomeProblem(outcome, k, label("x", l), final)).toBeNull();
+  });
+  it.each(rejected)("rejects %s", (_, outcome, k, l, final) => {
+    expect(outcomeProblem(outcome, k, label("x", l), final)).toBe(OUTCOME_RULES[outcome]);
+  });
+});
+
 describe("readAdjudications", () => {
   it("turns a filled sheet into valid Adjudication records with derived severity", () => {
     const ds = DS();
@@ -209,14 +250,14 @@ describe("readAdjudications", () => {
       ...resolveAll(ds),
       "dev-002": { outcome: "unplanned_defect_confirmed", ...finalCells(failing(C5)), note: "  real tone issue " },
       "dev-004": { outcome: "labeler_missed", ...finalCells(failing(C1)) },
-      "dev-007": { outcome: "additional_defect_found", ...finalCells(failing(C1, C2)) },
+      "dev-007": { outcome: "unplanned_defect_confirmed", ...finalCells(failing(C1, C2)) },
     });
     const out = readAdjudications(text, ds);
     expect(out.map((a) => [a.itemId, a.outcome, a.finalSeverity])).toEqual([
       ["dev-002", "unplanned_defect_confirmed", "minor"],
       ["dev-004", "labeler_missed", "major"],
       ["dev-005", "label_error", null],
-      ["dev-007", "additional_defect_found", "critical"],
+      ["dev-007", "unplanned_defect_confirmed", "critical"],
     ]);
     expect(out[0]!.note).toBe("real tone issue");
     for (const a of out) expect(Adjudication.safeParse(a).success).toBe(true);
@@ -267,6 +308,19 @@ describe("readAdjudications", () => {
     const col = ADJ_HEADER.indexOf("key_hardPass");
     const text = filled(ds, resolveAll(ds), (rows) => rows.map((r) => r.map((v, i) => (i === col ? v.toUpperCase() : v))));
     expect(readAdjudications(text, ds)).toHaveLength(4);
+  });
+
+  it("rejects an outcome that contradicts the key, label or final verdicts, naming the rule only", () => {
+    const ds = DS();
+    const text = filled(ds, {
+      ...resolveAll(ds),
+      "dev-002": { outcome: "labeler_missed", ...finalCells(failing(C5)) }, // clean item
+      "dev-004": { outcome: "label_error", ...finalCells(allPass) }, // final equals the label
+    });
+    expect(problemsOf(() => readAdjudications(text, ds))).toEqual([
+      `row 2 (dev-002), column outcome: labeler_missed ${OUTCOME_RULES.labeler_missed}`,
+      `row 3 (dev-004), column outcome: label_error ${OUTCOME_RULES.label_error}`,
+    ]);
   });
 
   it("requires every disagreement exactly once and nothing else", () => {

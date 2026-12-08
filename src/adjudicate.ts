@@ -68,6 +68,40 @@ export function disagreement(key: KeyEntry, label: Label): string | null {
   return failed.some((c) => c !== key.criterion) ? "ambiguous item fails a criterion it does not probe" : null;
 }
 
+/**
+ * The rule each outcome must satisfy against the key, the frozen label and the final verdicts
+ * (Casey, decision 4 on #23), so a spreadsheet typo can't freeze a contradictory adjudication.
+ * The texts state the rule only, never this item's key values (rule 1).
+ */
+export const OUTCOME_RULES: Record<Adjudication["outcome"], string> = {
+  plant_did_not_land: "needs a defect item whose planted criterion passes in the final verdicts",
+  labeler_missed: "needs a defect item whose planted criterion passed in the label and fails in the final verdicts",
+  unplanned_defect_confirmed: "needs a clean or ambiguous item with a final fail on a criterion the key does not plant or probe",
+  additional_defect_found: "needs a defect item with a final fail on a criterion other than the planted one",
+  label_error: "needs final verdicts that differ from the label, and all five pass on a clean item",
+};
+
+/** Null if the outcome fits the key, label and final verdicts; otherwise the outcome's rule. */
+export function outcomeProblem(outcome: Adjudication["outcome"], key: KeyEntry, label: Label, final: Results): string | null {
+  const isDefect = key.kind === "defect";
+  const otherFails = CRITERIA.some((c) => c !== key.criterion && final[c] === "fail");
+  const ok = (() => {
+    switch (outcome) {
+      case "plant_did_not_land":
+        return isDefect && final[key.criterion!] === "pass";
+      case "labeler_missed":
+        return isDefect && label.results[key.criterion!] === "pass" && final[key.criterion!] === "fail";
+      case "unplanned_defect_confirmed":
+        return !isDefect && otherFails;
+      case "additional_defect_found":
+        return isDefect && otherFails;
+      case "label_error":
+        return CRITERIA.some((c) => final[c] !== label.results[c]) && (key.kind !== "clean" || CRITERIA.every((c) => final[c] === "pass"));
+    }
+  })();
+  return ok ? null : OUTCOME_RULES[outcome];
+}
+
 export type Disagreement = { item: Item; key: KeyEntry; label: Label; reason: string };
 
 const byId = <T>(xs: readonly T[], id: (x: T) => string) => [...xs].sort((a, b) => (id(a) < id(b) ? -1 : id(a) > id(b) ? 1 : 0));
@@ -232,6 +266,11 @@ export function readAdjudications(sheetText: string, ds: readonly Disagreement[]
     if (Object.keys(results).length !== CRITERIA.length || !(OUTCOMES as readonly string[]).includes(outcome)) continue;
 
     const finalResults = results as Results;
+    const rule = outcomeProblem(outcome as Adjudication["outcome"], d.key, d.label, finalResults);
+    if (rule) {
+      problems.push(`${at} (${id}), column outcome: ${outcome} ${rule}`);
+      continue;
+    }
     const parsed = Adjudication.safeParse({
       itemId: id,
       outcome,
