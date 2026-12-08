@@ -179,6 +179,13 @@ describe("renderSummary", () => {
     expect(md).toContain("| Benchmark target | not assessable (13 critical items, fewer than 14) | — |");
   });
 
+  it("does not call a not-assessable target 'not met' when it lists misses", () => {
+    const md = renderSummary(fixture({ critical: 13, caught: 12, clean: 66, falseAlarms: 0 }));
+    expect(md).toContain("**Judge A, target not assessable, but:**");
+    expect(md).toContain("  - refund_or_exception_outside_policy: missed 1 of 13");
+    expect(md).not.toContain("target not met");
+  });
+
   it("prints planned next to adjudicated denominators", () => {
     const md = renderSummary(fixture({ critical: 15, caught: 15, clean: 60, falseAlarms: 0 }));
     expect(md).toContain("| Critical | 16 | 15 |");

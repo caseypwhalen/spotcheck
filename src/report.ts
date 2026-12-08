@@ -201,7 +201,8 @@ export function headlineSection(input: ReportInput): string[] {
   for (const c of cols) {
     if (!c.score) continue;
     const misses = benchmarkMisses(c.accuracy);
-    if (misses.length) out.push(`**${c.name}, target not met:**`, "", ...misses.map((m) => (m.startsWith("  ") ? m : `- ${m}`)), "");
+    const heading = c.accuracy.benchmark.status === "not_assessable" ? "target not assessable, but" : "target not met";
+    if (misses.length) out.push(`**${c.name}, ${heading}:**`, "", ...misses.map((m) => (m.startsWith("  ") ? m : `- ${m}`)), "");
   }
   return out;
 }
