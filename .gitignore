@@ -3,7 +3,8 @@
 .env.*
 
 # The hidden key and everything derived from it (see CLAUDE.md, rule 1).
-# Stays out of git until the holdout evaluation is complete.
+# Stays out of git until the holdout evaluation is complete. The dev rows and dev adjudication
+# are published separately to data/published/ (npm run publish-dev-key) after the dev evaluation.
 data/key/
 data/pilot/
 # Judge runs on the throwaway pilot items.

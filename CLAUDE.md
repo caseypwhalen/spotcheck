@@ -36,6 +36,8 @@ Remaining:
 
 Holdout labeling and one frozen holdout evaluation per judge (rule 7), Judge C, and the web UI.
 
+The dev key and dev adjudication were published in `data/published/` after the dev evaluation, so Casey could see the full dev key before labeling holdout. The holdout report discloses that, like the pilot exposure.
+
 ## Benchmark target (fixed before the first judge run)
 
 A judge **meets the initial benchmark target** if, on the frozen evaluation, both hold. In v1 that is the untuned dev run; the target was written for holdout, and the report says so.
@@ -93,9 +95,11 @@ scripts/import-labels.ts   labeled CSV -> labels/<split>.jsonl + labels/<split>.
 scripts/adjudicate.ts      frozen labels vs key -> data/key/<split>-disagreements.csv for Casey; rerun -> data/key/adjudication.jsonl
 scripts/judge.ts      run a judge model over a split, 3 runs, write runs/<runId>.jsonl and runs/<runId>.meta.jsonl
 scripts/score.ts      truth vs runs -> printed report + reports/<runId>.md + reports/<split>-summary.md
+scripts/publish-dev-key.ts  after the dev evaluation: dev rows of the key + dev adjudication -> data/published/ (src/publish-dev-key.ts)
 data/items.jsonl      196 items (dev 98, holdout 98), no defect info
 data/pilot/           pilot items and key (throwaway)
 data/key/key.jsonl    planted defects (the hidden key)
+data/published/       dev-key.jsonl + dev-adjudication.jsonl, committed after the dev evaluation; score.ts reads them when present
 labels/  runs/  reports/
 labels/changes.jsonl  every label change after a freeze, with reason
 ```
@@ -133,7 +137,7 @@ Label changes after a freeze (`labels/changes.jsonl`):
 
 ## Rules that protect the experiment
 
-1. **Casey labels blind.** No script, log, or terminal output may reveal which items have planted defects. Only `generate.ts` writes `key.jsonl`. `adjudicate.ts` and `score.ts` may read it, and only for a split whose labels are frozen. Never print key contents in a session. The one exception is the throwaway pilot key in `data/pilot/` (see step 2).
+1. **Casey labels blind.** No script, log, or terminal output may reveal which items have planted defects. Only `generate.ts` writes `key.jsonl`. `adjudicate.ts`, `score.ts` and `publish-dev-key.ts` may read it, and only for a split whose labels are frozen. `publish-dev-key.ts` publishes only dev rows, and only once both dev headline runs exist; holdout rows never leave `data/key/`. Never print key contents in a session. The one exception is the throwaway pilot key in `data/pilot/` (see step 2).
 2. **Labels freeze before any judge runs on that split.** Adjudication happens after the freeze and before any judge runs on that split (`adjudicate.ts` refuses once a run exists). Any later change goes in `labels/changes.jsonl` with a reason and an `afterJudgeOutput` field (true if Casey had seen judge output on that split when making the change).
 3. **Items carry no defect info.** `data/items.jsonl` must look identical for clean and defective items: same fields, same context shape, IDs assigned after shuffling.
 4. **Defects are small edits.** For c1–c4, plant each defect by rewriting a clean reply with one targeted change and keep everything else the same. c5 defects reword the reply but keep every fact.

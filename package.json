@@ -16,7 +16,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "adjudicate": "tsx scripts/adjudicate.ts",
-    "score": "tsx scripts/score.ts"
+    "score": "tsx scripts/score.ts",
+    "publish-dev-key": "tsx scripts/publish-dev-key.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",
