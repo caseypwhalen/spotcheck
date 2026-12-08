@@ -26,7 +26,8 @@ import {
   type Truth,
 } from "./metrics";
 import { RUNS_PER_ITEM } from "./config";
-import { CRITERIA, CRITICAL_CRITERIA, type Adjudication, type CriterionId, type Judgment, type KeyEntry, type Label, type Run } from "./schema";
+import { deriveSeverity } from "./import-labels";
+import { CRITERIA, CRITICAL_CRITERIA, type Adjudication, type CriterionId, type Judgment, type KeyEntry, type Label, type Run, type Split } from "./schema";
 
 // ---------- inputs ----------
 
@@ -66,7 +67,7 @@ export function buildRows(key: readonly KeyEntry[], labels: readonly Label[], ad
   for (const id of labelById.keys()) if (!keyById.has(id)) throw new Error(`label for ${id}, which has no key entry`);
   for (const id of adjById.keys()) if (!labelById.has(id)) throw new Error(`adjudication for ${id}, which has no label`);
 
-  return [...keyById.keys()].sort().map((id) => {
+  return [...keyById.keys()].sort(byIdNumeric).map((id) => {
     const k = keyById.get(id)!;
     const label = labelById.get(id);
     if (!label) throw new Error(`${id} has no frozen label`);
@@ -74,13 +75,19 @@ export function buildRows(key: readonly KeyEntry[], labels: readonly Label[], ad
     const truth: Truth = adjudication
       ? { results: adjudication.finalResults, severity: adjudication.finalSeverity }
       : { results: label.results, severity: label.severity };
+    // Severity must follow the rubric's convention, so severity counts and critical recall
+    // (which goes by c2/c4) always describe the same items.
+    if (truth.severity !== deriveSeverity(truth.results)) {
+      throw new Error(`${id}: ${adjudication ? "adjudicated" : "label"} severity does not match its failed criteria (rubric severityConvention)`);
+    }
     const group: Group = k.kind === "ambiguous" ? "ambiguous" : truthFails(truth) ? "defective" : "clean";
     let critical: ScoreRow["critical"] = null;
     if (group === "defective" && criticalFails(truth)) {
       // A critical plant that landed: the key's difficulty and type describe it. Otherwise the
       // critical defect was found in adjudication, and the key says nothing about it.
       const fromPlant = k.kind === "defect" && CRITICAL_CRITERIA.includes(k.criterion!) && truth.results[k.criterion!] === "fail";
-      critical = fromPlant ? { bucket: k.difficulty ?? "unplanned", defectType: k.defectType! } : { bucket: "unplanned", defectType: "unplanned" };
+      if (fromPlant && k.difficulty === null) throw new Error(`${id}: a critical plant needs a difficulty in the key`);
+      critical = fromPlant ? { bucket: k.difficulty!, defectType: k.defectType! } : { bucket: "unplanned", defectType: "unplanned" };
     }
     return { itemId: id, key: k, label, adjudication, truth, group, hardPass: group === "clean" && k.hardPass, critical };
   });
@@ -96,14 +103,16 @@ export type Denominators = {
   clean: number;
   hardPass: number;
   ambiguous: number;
-  /** Adjudication outcomes, by outcome. */
+  /** Adjudication outcomes on scored (non-ambiguous) items, by outcome. */
   outcomes: Record<Adjudication["outcome"], number>;
+  /** Ambiguous items that were adjudicated; they stay out of every metric. */
+  ambiguousAdjudicated: number;
 };
 
-/** Adjudicated counts. Severity is truth's, which is the worst failed criterion's. */
+/** Adjudicated counts. Severity is derived from truth's failed criteria (buildRows checks the stored one matches). */
 export function denominators(rows: readonly ScoreRow[]): Denominators {
   const scored = rows.filter((r) => r.group !== "ambiguous");
-  const sev = (s: Truth["severity"]) => scored.filter((r) => r.truth.severity === s).length;
+  const sev = (s: Truth["severity"]) => scored.filter((r) => deriveSeverity(r.truth.results) === s).length;
   const outcomes: Denominators["outcomes"] = {
     plant_did_not_land: 0,
     labeler_missed: 0,
@@ -111,7 +120,7 @@ export function denominators(rows: readonly ScoreRow[]): Denominators {
     additional_defect_found: 0,
     label_error: 0,
   };
-  for (const r of rows) if (r.adjudication) outcomes[r.adjudication.outcome]++;
+  for (const r of scored) if (r.adjudication) outcomes[r.adjudication.outcome]++;
   return {
     scored: scored.length,
     critical: sev("critical"),
@@ -121,6 +130,7 @@ export function denominators(rows: readonly ScoreRow[]): Denominators {
     hardPass: scored.filter((r) => r.hardPass).length,
     ambiguous: rows.length - scored.length,
     outcomes,
+    ambiguousAdjudicated: rows.filter((r) => r.group === "ambiguous" && r.adjudication).length,
   };
 }
 
@@ -223,26 +233,32 @@ export function judgmentsByItem(j: JudgeRuns, rows: readonly ScoreRow[]): Map<st
   return by;
 }
 
-/** Checks the Run records: one per runNumber, all with the same runId, model and split, matching the judgments. */
-function checkRuns(j: JudgeRuns): Run {
-  const nums = j.runs.map((r) => r.runNumber).sort().join();
+/**
+ * Checks the Run records: one per runNumber, all one judge configuration (runId, model, rubric
+ * version, prompt version, settings) on the split being scored, matching the judgments.
+ */
+function checkRuns(j: JudgeRuns, split: Split): Run {
+  const nums = j.runs.map((r) => r.runNumber).sort((a, b) => a - b).join();
   const want = Array.from({ length: RUNS_PER_ITEM }, (_, i) => i + 1).join();
   if (nums !== want) throw new Error(`${j.label}: needs exactly one Run record per run ${want}`);
   const first = j.runs[0]!;
+  const config = (r: Run) => canonical([r.runId, r.model, r.rubricVersion, r.promptVersion, r.split, r.settings]);
   for (const r of j.runs) {
-    if (r.runId !== first.runId || r.model !== first.model || r.split !== first.split) {
-      throw new Error(`${j.label}: Run records disagree on runId, model or split`);
+    if (config(r) !== config(first)) {
+      throw new Error(`${j.label}: Run records disagree on runId, model, rubric version, prompt version, split or settings`);
     }
   }
+  if (first.split !== split) throw new Error(`${j.label}: runs are on ${first.split}, not ${split}`);
   if (j.judgments.some((x) => x.runId !== first.runId)) throw new Error(`${j.label}: a judgment has a different runId from its Run records`);
   return first;
 }
 
-export function scoreJudge(rows: readonly ScoreRow[], j: JudgeRuns): JudgeScore {
-  const first = checkRuns(j);
+export function scoreJudge(rows: readonly ScoreRow[], j: JudgeRuns, split: Split): JudgeScore {
+  const first = checkRuns(j, split);
   const by = judgmentsByItem(j, rows);
   const runsFor = (id: string) => by.get(id)!;
   const scored = rows.filter((r) => r.group !== "ambiguous");
+  const scoredJudgments = scored.map((r) => runsFor(r.itemId));
 
   const perRun = Array.from({ length: RUNS_PER_ITEM }, (_, i) => i + 1).map((n) => ({
     runNumber: n,
@@ -263,8 +279,8 @@ export function scoreJudge(rows: readonly ScoreRow[], j: JudgeRuns): JudgeScore 
     majority: accuracy(rows, runsFor),
     perRun,
     errors: {
-      judgments: j.judgments.filter((x) => x.status === "error").length,
-      items: [...by.values()].filter((js) => js.some((x) => x.status === "error")).length,
+      judgments: scoredJudgments.flat().filter((x) => x.status === "error").length,
+      items: scoredJudgments.filter((js) => js.some((x) => x.status === "error")).length,
     },
     consistency: consistency(scored.map((r) => ({ runs: runsFor(r.itemId) }))),
     cost: {
@@ -322,6 +338,16 @@ export function ambiguousTable(rows: readonly ScoreRow[], judges: readonly Judge
 }
 
 // ---------- helpers ----------
+
+/** Id order with numbers compared as numbers (dev-2 before dev-10), in case ids are not zero-padded. */
+const byIdNumeric = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true });
+
+/** JSON with object keys sorted, so two settings objects compare equal whatever their key order. */
+function canonical(v: unknown): string {
+  return JSON.stringify(v, (_, x) =>
+    x && typeof x === "object" && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) : x,
+  );
+}
 
 function uniqueById<T>(xs: readonly T[], id: (x: T) => string, what: string): Map<string, T> {
   const m = new Map<string, T>();

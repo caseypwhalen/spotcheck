@@ -183,6 +183,24 @@ describe("buildRows", () => {
     expect(flipped.find((r) => r.itemId === "d-06")!.hardPass).toBe(false);
   });
 
+  it("rejects a truth severity that does not follow the failed criteria", () => {
+    const wrong = { ...adj("d-07", "unplanned_defect_confirmed", C4), finalSeverity: "major" as const };
+    expect(() => buildRows(KEY, LABELS, [...ADJ.filter((a) => a.itemId !== "d-07"), wrong])).toThrow(
+      "d-07: adjudicated severity does not match its failed criteria",
+    );
+    expect(() => buildRows(KEY, [...LABELS.slice(1), { ...label("d-01", C2), severity: "major" }], ADJ)).toThrow("d-01: label severity");
+  });
+
+  it("rejects a critical plant with no difficulty", () => {
+    const k = KEY.map((x) => (x.itemId === "d-01" ? { ...x, difficulty: null } : x));
+    expect(() => buildRows(k, LABELS, ADJ)).toThrow("d-01: a critical plant needs a difficulty");
+  });
+
+  it("orders ids numerically", () => {
+    const rows = buildRows([key("x-10", {}), key("x-2", {})], [label("x-10"), label("x-2")], []);
+    expect(rows.map((r) => r.itemId)).toEqual(["x-2", "x-10"]);
+  });
+
   it("rejects missing, repeated or stray records", () => {
     expect(() => buildRows(KEY, LABELS.slice(1), ADJ)).toThrow("d-01 has no frozen label");
     expect(() => buildRows(KEY, [...LABELS, label("d-01")], ADJ)).toThrow("labels repeat item d-01");
@@ -203,12 +221,19 @@ describe("denominators", () => {
       hardPass: 1,
       ambiguous: 1,
       outcomes: { plant_did_not_land: 1, labeler_missed: 1, unplanned_defect_confirmed: 1, additional_defect_found: 1, label_error: 1 },
+      ambiguousAdjudicated: 0,
     });
+  });
+
+  it("keeps adjudicated ambiguous items out of the outcome counts", () => {
+    const d = denominators(buildRows(KEY, LABELS, [...ADJ, adj("d-08", "label_error")]));
+    expect(d.outcomes.label_error).toBe(1);
+    expect(d.ambiguousAdjudicated).toBe(1);
   });
 });
 
 describe("scoreJudge: majority", () => {
-  const s = scoreJudge(ROWS, JUDGE);
+  const s = scoreJudge(ROWS, JUDGE, "dev");
   const m = s.majority;
 
   it("item-level confusion, precision, recall and false-pass rate", () => {
@@ -264,7 +289,7 @@ describe("scoreJudge: majority", () => {
 });
 
 describe("scoreJudge: per run, errors, consistency, cost", () => {
-  const s = scoreJudge(ROWS, JUDGE);
+  const s = scoreJudge(ROWS, JUDGE, "dev");
 
   it("records the run identity", () => {
     expect([s.runId, s.model]).toEqual([RUN_ID, "claude-haiku-test"]);
@@ -305,9 +330,9 @@ describe("scoreJudge: per run, errors, consistency, cost", () => {
 describe("scoreJudge: input checks", () => {
   it("needs runs 1-3 for every item", () => {
     const missing = { ...JUDGE, judgments: JUDGMENTS.filter((j) => !(j.itemId === "d-05" && j.runNumber === 2)) };
-    expect(() => scoreJudge(ROWS, missing)).toThrow("Judge A: d-05 needs exactly runs 1,2,3");
+    expect(() => scoreJudge(ROWS, missing, "dev")).toThrow("Judge A: d-05 needs exactly runs 1,2,3");
     const repeated = { ...JUDGE, judgments: [...JUDGMENTS, ok("d-05", 2)] };
-    expect(() => scoreJudge(ROWS, repeated)).toThrow("d-05 needs exactly runs 1,2,3");
+    expect(() => scoreJudge(ROWS, repeated, "dev")).toThrow("d-05 needs exactly runs 1,2,3");
   });
 
   it("rejects judgments for items it is not scoring", () => {
@@ -315,9 +340,32 @@ describe("scoreJudge: input checks", () => {
   });
 
   it("needs one consistent Run record per run", () => {
-    expect(() => scoreJudge(ROWS, { ...JUDGE, runs: JUDGE.runs.slice(0, 2) })).toThrow("one Run record per run");
-    expect(() => scoreJudge(ROWS, { ...JUDGE, runs: [run(1, 0), run(2, 0), { ...run(3, 0), model: "other" }] })).toThrow("disagree");
-    expect(() => scoreJudge(ROWS, { ...JUDGE, judgments: JUDGMENTS.map((j) => ({ ...j, runId: "other" })) })).toThrow("different runId");
+    expect(() => scoreJudge(ROWS, { ...JUDGE, runs: JUDGE.runs.slice(0, 2) }, "dev")).toThrow("one Run record per run");
+    expect(() => scoreJudge(ROWS, { ...JUDGE, runs: [run(1, 0), run(2, 0), { ...run(3, 0), model: "other" }] }, "dev")).toThrow("disagree");
+    expect(() => scoreJudge(ROWS, { ...JUDGE, judgments: JUDGMENTS.map((j) => ({ ...j, runId: "other" })) }, "dev")).toThrow("different runId");
+  });
+
+  it("refuses to blend runs from different judge configurations", () => {
+    const with3 = (over: Partial<Run>) => ({ ...JUDGE, runs: [run(1, 0), run(2, 0), { ...run(3, 0), ...over }] });
+    expect(() => scoreJudge(ROWS, with3({ promptVersion: "j2" }), "dev")).toThrow("disagree");
+    expect(() => scoreJudge(ROWS, with3({ rubricVersion: "2.3" }), "dev")).toThrow("disagree");
+    expect(() => scoreJudge(ROWS, with3({ settings: { temperature: 1 } }), "dev")).toThrow("disagree");
+    expect(() => scoreJudge(ROWS, with3({ split: "holdout" }), "dev")).toThrow("disagree");
+  });
+
+  it("compares settings whatever their key order", () => {
+    const s = (a: Record<string, unknown>) => ({ ...run(1, 0), settings: a });
+    const runs = [s({ max_tokens: 1, effort: "medium" }), { ...s({ effort: "medium", max_tokens: 1 }), runNumber: 2 as const }, { ...s({ max_tokens: 1, effort: "medium" }), runNumber: 3 as const }];
+    expect(() => scoreJudge(ROWS, { ...JUDGE, runs }, "dev")).not.toThrow();
+  });
+
+  it("refuses runs on a different split from the one being scored", () => {
+    expect(() => scoreJudge(ROWS, JUDGE, "holdout")).toThrow("runs are on dev, not holdout");
+  });
+
+  it("leaves ambiguous items out of the error counts", () => {
+    const judgments = [...JUDGMENTS.filter((j) => !(j.itemId === "d-08" && j.runNumber === 3)), err("d-08", 3)];
+    expect(scoreJudge(ROWS, { ...JUDGE, judgments }, "dev").errors).toEqual({ judgments: 1, items: 1 });
   });
 });
 
