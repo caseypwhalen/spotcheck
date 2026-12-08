@@ -125,7 +125,7 @@ The repo holds everything scoring needs:
 
 The holdout key stays private, because holdout is kept for a later replication.
 
-**Rerun the whole pipeline** on a new item set. This needs an `ANTHROPIC_API_KEY` and a secret `SPOTCHECK_SEED` in `.env` (never committed):
+**Rerun the whole pipeline** on a new item set. This needs an `ANTHROPIC_API_KEY` and a secret `SPOTCHECK_SEED` in `.env` (never committed). The scripts never overwrite earlier results, so start from a copy with `data/items.jsonl`, `data/published/`, `labels/`, `runs/` and `reports/` removed:
 
 ```sh
 npm run generate                       # writes items and the hidden key (data/key/, git-ignored)
