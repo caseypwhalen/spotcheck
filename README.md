@@ -109,12 +109,25 @@ Within this scope, both judges are **candidates for a supervised pilot** on crit
 
 ## Reproducing
 
-Requirements: Node 22.12+, an `ANTHROPIC_API_KEY`, and a secret `SPOTCHECK_SEED` in `.env` (never committed).
+**Rescore from a fresh clone.** This needs no API key and no secrets:
 
 ```sh
 npm ci
 npm run typecheck && npm test
+npm run score -- --split dev   # rewrites reports/; git diff should show no change
+```
 
+The repo holds everything scoring needs:
+- the items (`data/items.jsonl`),
+- the frozen blind labels and freeze records (`labels/`),
+- the judge outputs with per-run token and cost records (`runs/`),
+- the dev key and dev adjudication (`data/published/`), published after the dev evaluation.
+
+The holdout key stays private, because holdout is kept for a later replication.
+
+**Rerun the whole pipeline** on a new item set. This needs an `ANTHROPIC_API_KEY` and a secret `SPOTCHECK_SEED` in `.env` (never committed):
+
+```sh
 npm run generate                       # writes items and the hidden key (data/key/, git-ignored)
 npm run export-labels -- --split dev   # blind labeling sheet
 npm run import-labels -- --split dev   # freezes labels/dev.jsonl
@@ -122,9 +135,8 @@ npm run adjudicate -- --split dev      # run twice: disagreement sheet, then the
 npm run judge -- --judge A --split dev # paid; 3 calls per item
 npm run judge -- --judge B --split dev
 npm run score -- --split dev           # writes reports/
+npm run publish-dev-key                # copies the dev key and adjudication to data/published/
 ```
-
-The items, the frozen labels, the judge runs and the reports are in the repo. The planted key and the adjudication file sit in `data/key/`, which is git-ignored, so `npm run score` can't be rerun from a fresh clone.
 
 How the experiment is protected (blind labeling, freezes before judging, never overwriting a run, a sealed holdout) is set out in [`CLAUDE.md`](CLAUDE.md). The scope decisions are in [`docs/finish-line.md`](docs/finish-line.md).
 
@@ -136,8 +148,9 @@ How the experiment is protected (blind labeling, freezes before judging, never o
 | `src/` | metrics (Wilson intervals, confusion, consistency), scoring, report rendering, writer and judge code, each with tests |
 | `scripts/` | the commands above |
 | `data/items.jsonl` | the 196 items (no defect info) |
+| `data/published/` | the dev key and dev adjudication, published after the dev evaluation |
 | `labels/` | frozen blind labels and freeze records |
 | `runs/` | judge outputs and per-run token and cost records |
 | `reports/` | the scored results |
 
-Evaluated 2026-12-08.
+Evaluated 2026-12-08. MIT license; see [`LICENSE`](LICENSE).
