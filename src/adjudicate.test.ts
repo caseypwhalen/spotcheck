@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { createHash } from "node:crypto";
 import {
   ADJ_HEADER,
+  adjudicationFreezeRecord,
   disagreement,
   disagreementSheet,
   FILL_COLUMNS,
@@ -288,7 +290,11 @@ describe("readAdjudications", () => {
     expect(problemsOf(() => readAdjudications(ok.replace("outcome", "Outcome"), ds))[0]).toMatch(/^header must be exactly/);
     const semicolons = ADJ_HEADER.join(";") + ok.slice(ok.indexOf("\r\n"));
     expect(problemsOf(() => readAdjudications(semicolons, ds))[0]).toMatch(/^header must be exactly/);
-    expect(problemsOf(() => readAdjudications(ok.replace("Thanks", "Thanks�"), ds))[0]).toMatch(/not valid UTF-8/);
+    const thanksLine = ok.slice(0, ok.indexOf("Thanks")).split(/\r\n|\n|\r/).length; // physical lines, as in a text editor
+    expect(thanksLine).toBeGreaterThan(1);
+    expect(problemsOf(() => readAdjudications(ok.replace("Thanks", "Thanks\uFFFD"), ds))[0]).toMatch(
+      new RegExp(`^sheet is not valid UTF-8 \\(unreadable characters on line\\(s\\) ${thanksLine}\\)`),
+    );
   });
 
   it("an empty disagreement list reads an empty sheet as no adjudications", () => {
@@ -307,5 +313,27 @@ describe("metaHasSplit", () => {
 
   it("treats an unreadable line as a run, so a damaged file can't hide one", () => {
     expect(metaHasSplit("{not json", "dev")).toBe(true);
+  });
+});
+
+describe("adjudicationFreezeRecord", () => {
+  const hex = (t: string) => createHash("sha256").update(t, "utf8").digest("hex");
+
+  it("records the count and the SHA-256 of the adjudication file and of the sheet", () => {
+    const adj = '{"itemId":"dev-002"}\n';
+    const sheet = "id,outcome\r\ndev-002,label_error\r\n";
+    expect(adjudicationFreezeRecord("dev", adj, sheet, 1, "2026-12-06T00:00:00.000Z")).toEqual({
+      split: "dev",
+      count: 1,
+      adjudicationSha256: hex(adj),
+      sheetSha256: hex(sheet),
+      frozenAt: "2026-12-06T00:00:00.000Z",
+    });
+  });
+
+  it("records a null sheet hash when there were no disagreements", () => {
+    const r = adjudicationFreezeRecord("dev", "", null, 0, "2026-12-06T00:00:00.000Z");
+    expect(r.sheetSha256).toBeNull();
+    expect(r.adjudicationSha256).toBe(hex(""));
   });
 });

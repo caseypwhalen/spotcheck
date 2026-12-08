@@ -8,7 +8,7 @@
 // are frozen. Its errors name rows, columns and rules, never key values or item text.
 import { encodeCsv, parseCsv } from "./csv";
 import { renderContext } from "./export-labels";
-import { deriveSeverity, ImportError } from "./import-labels";
+import { deriveSeverity, ImportError, sha256 } from "./import-labels";
 import { Adjudication, CRITERIA, Item, KeyEntry, Label, type CriterionId, type Results, type Split } from "./schema";
 
 export const OUTCOMES = Adjudication.shape.outcome.options;
@@ -166,8 +166,14 @@ const sameFixed = (h: (typeof FIXED_COLUMNS)[number], got: string, want: string)
  * fill cell is required except note. Throws ImportError listing every problem.
  */
 export function readAdjudications(sheetText: string, ds: readonly Disagreement[]): Adjudication[] {
-  if (sheetText.includes("�")) {
-    throw new ImportError(["sheet is not valid UTF-8. Re-save it as CSV UTF-8 (comma delimited) and run again."]);
+  // U+FFFD is what invalid UTF-8 decodes to (as in import-labels). Rejecting it also means every
+  // accepted sheet is valid UTF-8, so the freeze record's sha256(sheetText) equals the file's hash.
+  if (sheetText.includes("\uFFFD")) {
+    const lines = sheetText.split(/\r\n|\n|\r/).flatMap((l, i) => (l.includes("\uFFFD") ? [i + 1] : []));
+    throw new ImportError([
+      `sheet is not valid UTF-8 (unreadable characters on line(s) ${lines.slice(0, 20).join(", ")}${lines.length > 20 ? ", …" : ""}). ` +
+        "Re-save it as CSV UTF-8 (comma delimited) and run again.",
+    ]);
   }
   let rows: string[][];
   try {
@@ -257,4 +263,20 @@ export function metaHasSplit(metaText: string, split: Split): boolean {
         return true;
       }
     });
+}
+
+/**
+ * The freeze record committed next to the labels (labels/<split>.adjudication.freeze.json): hashes
+ * and a count only, never outcomes or verdicts. Its commit, before any judge run on the split, is
+ * the git evidence that adjudication came first (rule 2); data/key/ itself is git-ignored.
+ * sheetSha256 is null when there were no disagreements and so no sheet.
+ */
+export function adjudicationFreezeRecord(split: Split, adjudicationText: string, sheetText: string | null, count: number, frozenAt: string) {
+  return {
+    split,
+    count,
+    adjudicationSha256: sha256(adjudicationText),
+    sheetSha256: sheetText === null ? null : sha256(sheetText),
+    frozenAt,
+  };
 }
