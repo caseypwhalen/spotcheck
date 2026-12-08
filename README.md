@@ -74,8 +74,9 @@ Intervals are 95% Wilson intervals.
   - Judge B failed 1 clean reply.
   - Neither judge flagged either of the 2 hard passes (clean replies that pass the policy as written but invite a false alarm).
 - **Ambiguous items:** on all 4, both judges agreed with Casey's blind label and never changed their verdict across runs.
+- **Generation left 14 critical items:** 2 of the planned 16 critical slots failed during generation and were dropped. All 14 critical plants that were generated landed.
 - **Adjudication changed the counts:**
-  - 2 planted defects did not land, which took the critical count from the planned 16 to 14.
+  - 2 planted defects did not land.
   - 2 replies were confirmed to have a defect that wasn't planted.
   - 2 replies had a second defect besides the planted one.
   - No blind label was overturned as a labeling error.
@@ -85,7 +86,7 @@ Intervals are 95% Wilson intervals.
 Within this scope, both judges are **candidates for a supervised pilot** on critical-defect review. That is what meeting the target means, and no more.
 
 - **The pass is narrow.**
-  - 14 critical items is exactly the minimum for the target to be assessable. One more plant failing to land would have made it "not assessable".
+  - 14 critical items is exactly the minimum for the target to be assessable. One fewer critical item would have made it "not assessable".
   - 14 of 14 is still consistent with true recall near 78%.
 - **Keep human review for policy-fact errors.** Both judges missed half of the replies that stated a policy fact wrongly. Those errors are major, not critical, but a workflow that trusts a judge pass would let them through.
 - **Cost favors the small model.** At this volume Judge B's extra specificity costs about $8 per 100 items. Whether 3 fewer false alarms in 65 is worth that depends on what a human review costs.
