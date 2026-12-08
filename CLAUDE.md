@@ -8,7 +8,11 @@ Scope of the claim: synthetic replies, one planted defect each, one fictional po
 
 Owner: Casey Whalen. Solo project. Keep everything simple enough for one person to run.
 
-## Current phase: v1 — one frozen evaluation on dev, no UI
+## Current phase: v1 done (2026-12-08); Phase 2 deferred
+
+v1 is the finished case study: `reports/dev-summary.md` and the README write-up are on main, and the dev key and adjudication are in `data/published/`. Phase 2 (below) is deferred with no date. The rest of this section is the v1 plan, kept as the record of what was run.
+
+### v1: one frozen evaluation on dev, no UI
 
 Scope was cut on 2026-11-29 so one person can finish it. `docs/finish-line.md` has the plan of record and the reasons for each cut.
 
@@ -27,12 +31,12 @@ Done so far:
    - The report notes that Casey saw pilot defects before labeling.
 3. Policy and defect plan frozen; main set generated (dev 98, holdout 98).
 
-Remaining:
+Also done:
 4. Casey labels dev blind, then `import-labels` freezes `labels/dev.jsonl`.
 5. Adjudicate key vs. label disagreements on dev, before any dev judge run.
 6. Run Judges A and B on dev with the frozen `j1`, score, write the report and README.
 
-## Phase 2 (not v1)
+## Phase 2 (not v1, deferred)
 
 Holdout labeling and one frozen holdout evaluation per judge (rule 7), Judge C, and the web UI.
 
