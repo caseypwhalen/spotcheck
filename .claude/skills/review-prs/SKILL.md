@@ -62,11 +62,9 @@ Give Casey a short table: PR # | title | verdict | what you fixed | open issues 
 
 ## 3. Merge (only the PRs Casey approved)
 
-- **No CI yet.** Casey deferred CI until the repo goes public; see "Before the repo goes public". Until then:
-  - "CI green" means typecheck and tests pass locally on the exact PR head commit.
-  - Check that `git rev-parse HEAD` equals the PR's `headRefOid` (`gh pr view <n> --json headRefOid`).
-  - `gh pr checks` reporting no checks is expected; don't treat it as red.
-  - Once a workflow exists, a red or pending check blocks the merge.
+- **CI must be green.** `.github/workflows/test.yml` runs `npm ci`, `npm run typecheck` and `npm test` on every PR and on pushes to `main`.
+  - `gh pr checks <n>` must show the `test` check passing on the PR's current head. A red, pending or missing check blocks the merge. After a rebase and force-push, wait for the new run (`gh pr checks <n> --watch`).
+  - Also run typecheck and tests locally on the exact PR head commit: check that `git rev-parse HEAD` equals the PR's `headRefOid` (`gh pr view <n> --json headRefOid`).
 - Confirm the branch is up to date with `origin/main` and that `gh pr view <n> --json mergeable,mergeStateStatus` shows `MERGEABLE` / `CLEAN`. Right after a push it can briefly show `UNKNOWN`; check again.
 - Run `gh pr merge <n> --squash --delete-branch`.
 - After each merge: `git checkout main && git pull --ff-only`, rerun the tests on `main`, and re-sync the remaining PRs. If a later PR now conflicts, fix it or flag it before going on.
@@ -84,7 +82,7 @@ What merged (with the squash commit), what's still open and why, any deploy or s
 ## Before the repo goes public
 
 Not part of a normal review, but raise it whenever making the repo public comes up:
-- Add a one-file GitHub Actions workflow that runs `npm test` and `npm run typecheck`. Once the repo is public, a green check is a cheap signal to strangers that the tests pass.
+- Confirm the `test` workflow (`.github/workflows/test.yml`) is passing on `main`. Once the repo is public, a green check is a cheap signal to strangers that the tests pass.
 - Check the whole git history for `data/key/` or `data/pilot/` contents and for `.env` files, without printing key contents.
 
 ## Rules
