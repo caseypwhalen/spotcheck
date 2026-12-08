@@ -38,6 +38,9 @@ describe("devLines", () => {
   it("names the line of a row without an itemId, not its content", () => {
     expect(() => devLines(`${row("dev-001")}\n{"secret":"x"}\n`, devIds, "k")).toThrow(/^k line 2 has no itemId$/);
   });
+  it("names the line of a row that is not JSON, not its content", () => {
+    expect(() => devLines(`${row("dev-001")}\n{"itemId":"dev-002",secret\n`, devIds, "k")).toThrow(/^k line 2 is not valid JSON$/);
+  });
 });
 
 describe("publishDev", () => {
