@@ -6,6 +6,7 @@ import { proportion, type ItemVerdict } from "./metrics";
 import { loadPlan } from "./plan";
 import {
   interval,
+  perfectRecallCaveat,
   plannedCounts,
   prop,
   recallSentence,
@@ -172,6 +173,17 @@ describe("renderSummary", () => {
     const md = renderSummary(fixture({ critical: 16, caught: 16, clean: 66, falseAlarms: 8 }));
     expect(md).toContain("False-alarm budget exceeded: 8 of 66 clean items flagged, budget 7.");
     expect(md).not.toContain("Critical detection missed");
+  });
+
+  it("states the perfect-score caveat for the adjudicated critical count, not a fixed 16", () => {
+    const md = renderSummary(fixture({ critical: 14, caught: 14, clean: 66, falseAlarms: 0 }));
+    expect(md).toContain("unsupervised (14 of 14 is still consistent with true recall near 78%), and the items are synthetic.");
+    expect(md).not.toContain("16 of 16");
+  });
+
+  it("perfectRecallCaveat uses the Wilson lower bound and is empty with no critical items", () => {
+    expect(perfectRecallCaveat(16)).toBe(" (16 of 16 is still consistent with true recall near 81%)");
+    expect(perfectRecallCaveat(0)).toBe("");
   });
 
   it("reports the target as not assessable with fewer than 14 critical items", () => {
