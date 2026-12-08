@@ -15,7 +15,8 @@
     "pilot-compare": "tsx scripts/pilot-compare.ts",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "adjudicate": "tsx scripts/adjudicate.ts"
+    "adjudicate": "tsx scripts/adjudicate.ts",
+    "score": "tsx scripts/score.ts"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.10.0",

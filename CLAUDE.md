@@ -81,6 +81,9 @@ src/config.ts         model IDs, paths, run settings
 src/schema.ts         Zod schemas for every record below
 src/metrics.ts        confusion matrix, precision, recall, Wilson interval, consistency (pure functions)
 src/metrics.test.ts
+src/score.ts          truth, rows, denominators, per-judge and human-baseline scores (pure, on top of metrics.ts)
+src/score-inputs.ts   score.ts gates: --split, required files, freeze hashes, choosing the j1 run per judge
+src/report.ts         markdown rendering of the reports (pure; counts next to every %, Wilson intervals)
 src/plan.ts           loads and checks spec/defect-plan.json; per-split slots, topic quotas, hosts, trap combos
 src/rng.ts            secret seed from .env, seeded random generator, seed hash
 src/allocate.ts       allocates types to scenarios, trap values and two-part messages; checks scenarioRules
