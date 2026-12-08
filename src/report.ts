@@ -3,7 +3,7 @@
 //
 // Formatting rules (CLAUDE.md "Metrics"): a count next to every percentage, and a 95% Wilson
 // interval on every recall and precision ("missed 2 of 16, recall 88%, interval 64–97%").
-import { MIN_CRITICAL_FOR_TARGET, type Proportion, type ItemVerdict } from "./metrics";
+import { MIN_CRITICAL_FOR_TARGET, wilson, type Proportion, type ItemVerdict } from "./metrics";
 import { splitSpecs, type Plan } from "./plan";
 import { CRITICAL_BUCKETS, type Accuracy, type AmbiguousRow, type CriticalBucket, type Denominators, type JudgeScore } from "./score";
 import { CRITERIA, type CriterionId, type LabelChange, type Results, type Run } from "./schema";
@@ -167,6 +167,12 @@ export function scopeSection(input: ReportInput): string[] {
   ];
 }
 
+/** " (14 of 14 is still consistent with true recall near 78%)": the Wilson lower bound for a perfect score on n items. Empty for n = 0. */
+export function perfectRecallCaveat(n: number): string {
+  const ci = wilson(n, n);
+  return ci ? ` (${n} of ${n} is still consistent with true recall near ${Math.round(ci.lower * 100)}%)` : "";
+}
+
 export function headlineSection(input: ReportInput): string[] {
   const cols = columnsOf(input);
   const judgeOnly = (f: (s: JudgeScore) => string) => cols.map((c) => (c.score ? f(c.score) : "—"));
@@ -195,7 +201,7 @@ export function headlineSection(input: ReportInput): string[] {
     "",
     `The target: fail the right criterion on every adjudicated critical item, and flag no more than ${budget} of ${cols[0]?.accuracy.falseAlarmsOnClean.n ?? 0} clean items (7/66 of the clean count, rounded down). ` +
       `It is not assessable with fewer than ${MIN_CRITICAL_FOR_TARGET} critical items. Meeting it makes a judge a candidate for a supervised pilot within the tested scope; ` +
-      "it does not show the judge can review critical defects unsupervised (16 of 16 is still consistent with true recall near 81%), and the items are synthetic.",
+      `it does not show the judge can review critical defects unsupervised${perfectRecallCaveat(cols[0]?.accuracy.critical.rightCriterion.n ?? 0)}, and the items are synthetic.`,
     "",
   );
   for (const c of cols) {
