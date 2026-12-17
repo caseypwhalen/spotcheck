@@ -101,7 +101,7 @@ Within this scope, both judges are **candidates for a supervised pilot** on crit
 - **Small counts:** 14 critical items, and as few as 3 per difficulty or type. The intervals are wide. Read them, not the 100%.
 - **Dev, not holdout:**
   - The benchmark target was written for the holdout split and is applied here to an untuned dev run.
-  - The judge prompt `j1` was used unchanged since the first 20-item pilot. It was not tuned on dev.
+  - The wording of the judge prompt `j1` has not changed since the first 20-item pilot. The rubric it includes had one clarification after that pilot (2.1 to 2.2, on c5). Neither was tuned on dev.
   - Holdout is kept for a later replication. Its text has been public since 2026-12-08, so read any replication with that in mind.
 - **Pilot effects:**
   - The writer was changed during the pilot to make defects harder for judges to catch, not easier.
