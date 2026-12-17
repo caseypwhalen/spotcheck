@@ -27,7 +27,7 @@ Done so far:
 1. Metrics module and tests.
 2. **Pilot.** 20 throwaway items per round, judged and compared to the key; the inference defects were made harder before the real set. Pilot items never appear in results.
    - The pilot key lives only in `data/pilot/`, and may be printed and discussed in a session.
-   - No pilot scenario is reused in the main set.
+   - No pilot item is reused in dev. The scenario types are the same, and the report says so.
    - The report notes that Casey saw pilot defects before labeling.
 3. Policy and defect plan frozen; main set generated (dev 98, holdout 98).
 

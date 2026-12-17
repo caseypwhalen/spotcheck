@@ -11,7 +11,7 @@
 - **Benchmark target:** written for the sealed holdout split and applied here to an untuned dev run. Holdout was not labeled, judged or read.
 - **Judge prompt:** `j1` was chosen on pilot data and frozen before any judge ran on dev; no prompt tuning on dev.
 - **Writer hardened during the pilot:** the reply writer was changed during the pilot to make planted defects harder for judges to catch, not easier.
-- **Casey saw pilot defects before labeling.** Pilot items never appear in these results, and no pilot scenario is reused.
+- **Casey saw pilot defects before labeling.** Pilot items never appear in these results, but dev uses the same scenario types as the pilots, so Casey had seen similar cases.
 - **Three calls per item:** every judge number below is the majority of 3 calls (a three-call system); per-run numbers are in section 6.
 - Ambiguous items are left out of every metric and listed in section 8.
 
