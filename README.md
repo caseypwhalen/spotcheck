@@ -104,7 +104,7 @@ Within this scope, both judges are **candidates for a supervised pilot** on crit
 - **Pilot effects:**
   - The writer was changed during the pilot to make defects harder for judges to catch, not easier.
   - Casey saw the pilot's defects before labeling dev.
-  - Pilot items and scenarios are not reused in dev.
+  - No pilot item is reused in dev, but dev uses the same scenario types, so Casey had seen similar cases before labeling.
 - **One model family:** Claude models wrote the replies and Claude models judged them. A non-Anthropic judge was planned and deferred to a later phase.
 - **A three-call system:** the headline is the majority of 3 calls per item. Per-run numbers are in section 6 of the summary.
 
