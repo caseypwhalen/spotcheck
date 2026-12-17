@@ -155,7 +155,7 @@ export function scopeSection(input: ReportInput): string[] {
     "- **Reference answers:** a single reviewer (Casey) labeled every item blind, then adjudicated the disagreements between those labels and the planted key. Truth is the frozen label, replaced by the adjudicated result where one exists.",
     "- **Human baseline is not independent:** Casey's blind labels are scored against a truth Casey also set.",
     "- **Benchmark target:** written for the holdout split and applied here to an untuned dev run. Holdout is held back: not labeled or judged, and its key is private. Its text is public in `data/items.jsonl`.",
-    `- **Judge prompt:** \`${input.judges[0]?.run.promptVersion ?? "j1"}\` was used unchanged since the first pilot and frozen before any judge ran on ${input.split}; no prompt tuning on ${input.split}.`,
+    `- **Judge prompt:** \`${input.judges[0]?.run.promptVersion ?? "j1"}\`'s wording has not changed since the first pilot; the rubric it includes had one clarification after that pilot (2.1 to 2.2, on c5). Both were frozen before any judge ran on ${input.split}; no prompt tuning on ${input.split}.`,
     "- **Writer hardened during the pilot:** the reply writer was changed during the pilot to make planted defects harder for judges to catch, not easier.",
     "- **Casey saw pilot defects before labeling.** Pilot items never appear in these results, but dev uses the same scenario types as the pilots, so Casey had seen similar cases.",
     "- **Three calls per item:** every judge number below is the majority of 3 calls (a three-call system); per-run numbers are in section 6.",
