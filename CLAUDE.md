@@ -19,8 +19,8 @@ Scope was cut on 2026-11-29 so one person can finish it. `docs/finish-line.md` h
 Goal: one frozen evaluation of Judges A and B on the 98 dev items, scored against Casey's adjudicated labels, published as `reports/dev-summary.md` plus a short README write-up.
 
 - Rubric 2.2 and judge prompt `j1` are frozen **before** any judge runs on dev. No prompt tuning on dev. If `j1` has to be fixed after dev results are seen, the new prompt's dev numbers are exploratory only, and the `j1` result is still reported.
-- Holdout stays sealed: not labeled, judged or read. It is the reserve for a later replication.
-- The report also discloses: the benchmark target was written for holdout and is applied to an untuned dev run; `j1` was chosen on pilot data; the writer was made harder for the judges during the pilot (which makes plants harder to catch, not easier).
+- Holdout stays held back: not labeled or judged, its key private, and not opened in sessions. Its text has been public in `data/items.jsonl` since 2026-12-08, so a later replication must disclose that. It is the reserve for that replication.
+- The report also discloses: the benchmark target was written for holdout and is applied to an untuned dev run; `j1`'s wording has not changed since the first pilot, but the rubric it includes had one clarification after it (2.1 to 2.2, on c5); the writer was made harder for the judges during the pilot (which makes plants harder to catch, not easier).
 - Out of scope for v1: holdout evaluation, Judge C, any web UI, Next.js, IndexedDB, charts, prompt tuning, regeneration.
 
 Done so far:
